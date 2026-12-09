@@ -72,18 +72,29 @@ def configure_logging(base_dir: Path, level_name: str = "INFO") -> None:
 
 
 def build_splash_screen(icon_path: Path):
-    """Build a crisp near-black QSplashScreen displaying the RamRevive brand icon."""
-    from PySide6.QtCore import Qt
+    """Build a crisp HiDPI near-black QSplashScreen displaying the RamRevive brand icon."""
+    from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap
-    from PySide6.QtWidgets import QSplashScreen
+    from PySide6.QtWidgets import QApplication, QSplashScreen
+
+    app = QApplication.instance()
+    dpr = 1.0
+    if app is not None:
+        try:
+            screen = app.primaryScreen()
+            dpr = max(1.0, float(screen.devicePixelRatio() if screen is not None else app.devicePixelRatio()))
+        except Exception:
+            dpr = 1.0
 
     width, height = 440, 260
-    pixmap = QPixmap(width, height)
+    pixmap = QPixmap(max(1, int(round(width * dpr))), max(1, int(round(height * dpr))))
+    pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(QColor("#080A0E"))
 
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
 
     grad = QLinearGradient(0, 0, 0, height)
     grad.setColorAt(0.0, QColor("#0B0E14"))
@@ -96,18 +107,19 @@ def build_splash_screen(icon_path: Path):
     painter.drawRect(0, 0, width - 1, height - 1)
 
     if icon_path.exists():
+        target_size = 96
+        phys_logo = max(1, int(round(target_size * dpr)))
         raw_logo = QPixmap(str(icon_path))
         if raw_logo.isNull():
-            raw_logo = QIcon(str(icon_path)).pixmap(96, 96)
+            raw_logo = QIcon(str(icon_path)).pixmap(phys_logo, phys_logo)
         if not raw_logo.isNull():
-            target_size = 96
             logo = raw_logo.scaled(
-                target_size,
-                target_size,
+                phys_logo,
+                phys_logo,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            painter.drawPixmap((width - target_size) // 2, 26, logo)
+            painter.drawPixmap(QRectF((width - target_size) / 2.0, 26.0, target_size, target_size), logo, QRectF(logo.rect()))
 
     painter.setPen(QColor("#F5F7FA"))
     painter.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))

@@ -70,6 +70,7 @@ from ui.components import (
     SelfDiagnosticsDialog,
     UtilizationRing,
     create_icon_button,
+    load_crisp_pixmap,
     make_vector_icon,
 )
 from ui.styles import build_qt_palette, get_palette, get_stylesheet
@@ -301,13 +302,10 @@ class RamReviveMainWindow(QMainWindow):
         self.brand_grid.setVerticalSpacing(8)
 
         self.logo_lbl = QLabel()
-        self.logo_lbl.setFixedSize(32, 32)
+        self.logo_lbl.setFixedSize(34, 34)
+        self.logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if self.icon_path.exists():
-            self.logo_lbl.setPixmap(
-                QPixmap(str(self.icon_path)).scaled(
-                    30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-                )
-            )
+            self.logo_lbl.setPixmap(load_crisp_pixmap(self.icon_path, 32))
         self.brand_text_widget = QWidget()
         brand_col = QVBoxLayout(self.brand_text_widget)
         brand_col.setContentsMargins(0, 0, 0, 0)
@@ -692,6 +690,7 @@ class RamReviveMainWindow(QMainWindow):
         t_layout.addLayout(t_hdr)
 
         self.dash_top_table = QTableWidget(0, 4)
+        self.dash_top_table.setIconSize(QSize(22, 22))
         self.dash_top_table.setHorizontalHeaderLabels(["Application", "Processes", "RAM", "Type"])
         self.dash_top_table.verticalHeader().setVisible(False)
         self.dash_top_table.verticalHeader().setDefaultSectionSize(38)
@@ -840,6 +839,7 @@ class RamReviveMainWindow(QMainWindow):
         self.app_tabs.addTab(scroll, "Cards")
 
         self.app_table = QTableWidget(0, 5)
+        self.app_table.setIconSize(QSize(24, 24))
         self.app_table.setHorizontalHeaderLabels(["Application", "RAM", "CPU", "Processes", "Actions"])
         self.app_table.setAlternatingRowColors(True)
         self.app_table.verticalHeader().setVisible(False)
@@ -970,6 +970,7 @@ class RamReviveMainWindow(QMainWindow):
         self.bg_tabs.addTab(cards_scroll, "Cards")
 
         self.bg_table = QTableWidget(0, 5)
+        self.bg_table.setIconSize(QSize(22, 22))
         self.bg_table.setHorizontalHeaderLabels(["Application", "RAM", "CPU", "Processes", "Type"])
         self.bg_table.setAlternatingRowColors(True)
         self.bg_table.verticalHeader().setVisible(False)
@@ -1039,6 +1040,7 @@ class RamReviveMainWindow(QMainWindow):
         layout.addWidget(self.proc_diag_label)
 
         self.proc_table = QTableWidget(0, 6)
+        self.proc_table.setIconSize(QSize(20, 20))
         self.proc_table.setHorizontalHeaderLabels(["Process", "PID", "RAM", "CPU", "Type", "Safety"])
         self.proc_table.setAlternatingRowColors(True)
         self.proc_table.verticalHeader().setVisible(False)
@@ -1184,6 +1186,7 @@ class RamReviveMainWindow(QMainWindow):
         layout.addLayout(top_row)
 
         self.startup_table = QTableWidget(0, 4)
+        self.startup_table.setIconSize(QSize(22, 22))
         self.startup_table.setHorizontalHeaderLabels(["Application", "Publisher", "Status", "Source"])
         self.startup_table.setAlternatingRowColors(True)
         self.startup_table.verticalHeader().setVisible(False)

@@ -327,8 +327,8 @@ def test_splash_screen_and_dual_icons(tmp_path: Path) -> None:
 
     splash = main_mod.build_splash_screen(assets_dir / "icon.ico")
     assert not splash.pixmap().isNull()
-    assert splash.pixmap().width() == 440
-    assert splash.pixmap().height() == 260
+    assert int(round(splash.pixmap().deviceIndependentSize().width())) == 440
+    assert int(round(splash.pixmap().deviceIndependentSize().height())) == 260
     splash.close()
 
     assert main_mod.resolve_icon_file(tmp_path, "taskbar.ico") == assets_dir / "taskbar.ico"

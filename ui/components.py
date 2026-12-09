@@ -34,10 +34,51 @@ from core.optimizer import OptimizationCandidate, OptimizationReport
 from ui.styles import get_palette
 
 
-def make_vector_icon(name: str, color: str = "#F3F4F6", size: int = 20) -> QIcon:
-    """Render a crisp anti-aliased vector line icon in the requested color."""
-    pix = QPixmap(size, size)
+def _get_dpr() -> float:
+    """Return active display device pixel ratio (>= 1.0) for crisp HiDPI rendering."""
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is not None:
+        try:
+            screen = app.primaryScreen()
+            if screen is not None:
+                return max(1.0, float(screen.devicePixelRatio()))
+            return max(1.0, float(app.devicePixelRatio()))
+        except Exception:
+            pass
+    return 1.0
+
+
+def load_crisp_pixmap(image_path: Path, logical_size: int) -> QPixmap:
+    """Load an image or multi-size .ico at exact HiDPI physical resolution."""
+    if not image_path.exists():
+        return QPixmap()
+    dpr = _get_dpr()
+    ic = QIcon(str(image_path))
+    if not ic.isNull():
+        pix = ic.pixmap(QSize(logical_size, logical_size), dpr)
+        if not pix.isNull():
+            return pix
+    raw = QPixmap(str(image_path))
+    if raw.isNull():
+        return raw
+    phys = max(1, int(round(logical_size * dpr)))
+    scaled = raw.scaled(
+        phys,
+        phys,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    scaled.setDevicePixelRatio(dpr)
+    return scaled
+
+
+def _render_vector_pixmap(name: str, color: str, size: int, factor: float) -> QPixmap:
+    phys = max(1, int(round(size * factor)))
+    pix = QPixmap(phys, phys)
     pix.fill(Qt.GlobalColor.transparent)
+    pix.setDevicePixelRatio(factor)
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -209,7 +250,16 @@ def make_vector_icon(name: str, color: str = "#F3F4F6", size: int = 20) -> QIcon
         painter.drawLine(16, 12, 10, 18)
 
     painter.end()
-    return QIcon(pix)
+    return pix
+
+
+def make_vector_icon(name: str, color: str = "#F3F4F6", size: int = 20) -> QIcon:
+    """Render a crisp HiDPI anti-aliased vector line icon in the requested color."""
+    icon = QIcon()
+    dpr = round(_get_dpr(), 2)
+    for factor in sorted({1.0, 2.0, dpr}):
+        icon.addPixmap(_render_vector_pixmap(name, color, size, factor))
+    return icon
 
 
 def create_icon_button(
@@ -712,7 +762,7 @@ class IconCache:
                 self._cache.move_to_end(key)
                 while len(self._cache) > self._max_icons:
                     evicted_key, _ = self._cache.popitem(last=False)
-                    for pk in [k for k in self._pixmap_cache if k[0] == evicted_key]:
+                    for pk in [k for k in self._pixmap_cache if k[0].startswith(f"{evicted_key}@")]:
                         self._pixmap_cache.pop(pk, None)
                 return icon
 
@@ -727,12 +777,15 @@ class IconCache:
         return self._fallback_icon
 
     def get_pixmap(self, exe_path: str | None, size: int = 32) -> QPixmap:
-        key = ((exe_path or "").strip().lower(), size)
+        dpr = round(_get_dpr(), 2)
+        key = (f"{(exe_path or '').strip().lower()}@{dpr}", size)
         if key in self._pixmap_cache:
             self._pixmap_cache.move_to_end(key)
             return self._pixmap_cache[key]
         icon = self.get_icon(exe_path)
-        pix = icon.pixmap(size, size)
+        pix = icon.pixmap(QSize(size, size), dpr)
+        if pix.isNull():
+            pix = icon.pixmap(size, size)
         self._pixmap_cache[key] = pix
         self._pixmap_cache.move_to_end(key)
         while len(self._pixmap_cache) > self._max_icons:
