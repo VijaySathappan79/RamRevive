@@ -209,10 +209,10 @@ def empty_working_set(pid: int, expected_create_time: float | None = None) -> tu
     if not handle:
         err = ctypes.get_last_error()
         if err == 5:
-            return False, "Access denied (elevated privileges required for this process)"
+            return False, "Needs Administrator permission for this system app"
         if err == 87:
-            return False, "Process no longer exists"
-        return False, f"OpenProcess failed (Win32 error {err})"
+            return False, "App already closed"
+        return False, f"Could not access app (error {err})"
 
     try:
         if expected_create_time is not None:
@@ -222,17 +222,17 @@ def empty_working_set(pid: int, expected_create_time: float | None = None) -> tu
                 proc = psutil.Process(pid)
                 actual_create = proc.create_time()
                 if abs(actual_create - expected_create_time) > 1.0:
-                    return False, "Process creation time mismatch (PID reused)"
+                    return False, "App restarted before cleanup (creation time mismatch)"
             except psutil.NoSuchProcess:
-                return False, "Process exited before trimming"
+                return False, "App closed before cleanup"
             except psutil.AccessDenied:
                 pass
 
         result = psapi.EmptyWorkingSet(handle)
         if not result:
             err = ctypes.get_last_error()
-            return False, f"EmptyWorkingSet failed (Win32 error {err})"
-        return True, "Working-set trim requested successfully"
+            return False, f"Cleanup skipped by Windows (error {err})"
+        return True, "Unused RAM freed"
     finally:
         kernel32.CloseHandle(handle)
 

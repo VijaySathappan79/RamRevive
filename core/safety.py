@@ -222,8 +222,8 @@ class SafetyEngine:
                 safe_for_close=True,
                 safe_for_bulk_close=False,
                 is_protected=False,
-                safety_label="Unverified (Manual Only)",
-                reason="Unknown/unverified process excluded from bulk operations; manual inspection recommended.",
+                safety_label="Unrecognized (Manual Only)",
+                reason="Unrecognized process skipped from automatic actions; review manually if needed.",
             )
 
         if classification in ("Background User Application", "Startup Application"):
@@ -233,7 +233,7 @@ class SafetyEngine:
                 safe_for_bulk_close=True,
                 is_protected=False,
                 safety_label="Eligible (Background)",
-                reason="Background user application eligible for working-set trim or graceful close.",
+                reason="Background app safe to clean memory or close.",
             )
 
         # User Application
@@ -243,5 +243,5 @@ class SafetyEngine:
             safe_for_bulk_close=True,
             is_protected=False,
             safety_label="Eligible (User App)",
-            reason="Foreground/user application eligible for working-set trim or graceful close.",
+            reason="Open app safe to clean memory or close.",
         )

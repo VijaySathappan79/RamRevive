@@ -56,8 +56,8 @@ class OptimizationReport:
     available_delta_mb: float = 0.0
     used_delta_mb: float = 0.0
     note: str = (
-        "Working-set trimming removes resident pages from physical RAM so Windows can "
-        "reallocate them immediately, but active applications may fault pages back into RAM as needed."
+        "Memory cleanup releases unused RAM immediately so Windows can reuse it for active tasks; "
+        "apps remain open and load data back only if needed."
     )
 
 
@@ -87,7 +87,9 @@ class SafeOptimizer:
         Collect initial snapshot, identify candidates, verify safety & exclude protected processes.
         """
         initial_stats = get_memory_stats()
-        proc_result = self.process_manager.get_process_list(include_full_details=True)
+        proc_result = self.process_manager.get_process_list(
+            include_full_details=True, fast_memory=True
+        )
         processes = proc_result["processes"]
         scored = self.analyzer.score_candidates(initial_stats, processes)
 
@@ -101,10 +103,10 @@ class SafeOptimizer:
             if proc.get("ram_mb", 0.0) < min_working_set_mb:
                 continue
 
-            reason_parts = [f"Working set {proc['ram_mb']:.1f} MB"]
+            reason_parts = [f"Using {proc['ram_mb']:.1f} MB RAM"]
             if proc.get("growth_mb", 0.0) >= 25.0:
                 reason_parts.append(f"grew +{proc['growth_mb']:.1f} MB")
-            reason_parts.append(f"priority score {proc.get('score', 0.0):.1f}/100")
+            reason_parts.append(f"priority {proc.get('score', 0.0):.0f}/100")
 
             candidates.append(
                 OptimizationCandidate(
@@ -180,7 +182,7 @@ class SafeOptimizer:
             before_mb = pre_snap["ram_mb"] if pre_snap else cand.ram_mb
 
             ok, msg = empty_working_set(cand.pid, expected_create_time=cand.create_time)
-            time.sleep(0.05)
+            time.sleep(0.015)
             post_snap = self.process_manager.get_process_snapshot_by_pid(cand.pid)
             after_mb = post_snap["ram_mb"] if post_snap else before_mb
             delta_mb = round(before_mb - after_mb, 2) if ok and post_snap else 0.0
@@ -225,7 +227,7 @@ class SafeOptimizer:
 
         # Allow Windows memory counters to settle slightly before post-snapshot
         if (trim_candidates or close_candidates):
-            time.sleep(0.35)
+            time.sleep(0.10)
         after_stats = get_memory_stats()
 
         mb = 1024.0 * 1024.0
@@ -363,7 +365,7 @@ class SafeOptimizer:
             self._log_to_db(res)
 
         if app_groups:
-            time.sleep(0.35)
+            time.sleep(0.10)
         after_stats = get_memory_stats()
         mb = 1024.0 * 1024.0
         return OptimizationReport(
@@ -373,8 +375,7 @@ class SafeOptimizer:
             available_delta_mb=round((after_stats["available"] - before_stats["available"]) / mb, 2),
             used_delta_mb=round((before_stats["used"] - after_stats["used"]) / mb, 2),
             note=(
-                "Graceful shutdown requested for selected applications. Any processes that "
-                "remained open may have unsaved data or require manual confirmation."
+                "Asked selected apps to close normally. Any app still open may have unsaved work waiting."
             ),
         )
 

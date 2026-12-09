@@ -234,6 +234,7 @@ class RamReviveMainWindow(QMainWindow):
         self._active_tasks: list[TaskWorker] = []
         self._cleanup_in_progress = False
         self._process_refresh_running = False
+        self._pending_process_refresh = False
         self._sidebar_collapsed = False
         self._latest_stats: dict[str, Any] | None = None
         self._latest_self_stats: dict[str, Any] | None = None
@@ -1827,7 +1828,7 @@ class RamReviveMainWindow(QMainWindow):
         self.util_ring.set_value(stats["percent"])
         self.cache_summary_label.setText(f"Cached: {cached_gb:.1f} GB")
         self.self_usage_label.setText(
-            f"WS: {self_info['ws_mb']:.1f} MB (USS {self_info['private_ws_mb']:.1f} MB)\n"
+            f"RAM: {self_info['ws_mb']:.1f} MB (Private {self_info['private_ws_mb']:.1f} MB)\n"
             f"CPU: {self_info['cpu_pct']:.2f}%  •  {self_info['threads']} thr  •  {self_info['handles']} hnd"
         )
 
@@ -1895,10 +1896,13 @@ class RamReviveMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Process & Application Refresh
     # ------------------------------------------------------------------
-    def _refresh_processes_async(self) -> None:
+    def _refresh_processes_async(self, force: bool = False) -> None:
         if self._process_refresh_running:
+            if force:
+                self._pending_process_refresh = True
             return
         self._process_refresh_running = True
+        self._pending_process_refresh = False
 
         def _work() -> dict[str, Any]:
             proc_res = self.process_manager.get_process_list(
@@ -1938,10 +1942,16 @@ class RamReviveMainWindow(QMainWindow):
         self._process_refresh_running = False
         if self._page_built[3]:
             self.proc_diag_label.setText(f"Process refresh warning: {err}")
+        if self._pending_process_refresh:
+            self._pending_process_refresh = False
+            self._refresh_processes_async()
 
     def _on_processes_loaded(self, payload: dict[str, Any]) -> None:
         self._process_refresh_running = False
         self._update_process_caches(payload["proc_res"], payload["grouped"])
+        if self._pending_process_refresh:
+            self._pending_process_refresh = False
+            self._refresh_processes_async()
 
     def _update_process_caches(
         self, proc_res: dict[str, Any], grouped: list[dict[str, Any]] | None = None
@@ -1968,6 +1978,7 @@ class RamReviveMainWindow(QMainWindow):
             self.proc_diag_label.setText(f"{total} processes  •  {len(self._grouped_apps)} apps")
 
         top5 = self._grouped_apps[:5]
+        self.dash_top_table.setUpdatesEnabled(False)
         self.dash_top_table.setRowCount(len(top5))
         for row, grp in enumerate(top5):
             name_item = QTableWidgetItem(self.icon_cache.get_icon(grp.get("exe")), grp["app_name"])
@@ -1975,6 +1986,7 @@ class RamReviveMainWindow(QMainWindow):
             self.dash_top_table.setItem(row, 1, QTableWidgetItem(str(grp["process_count"])))
             self.dash_top_table.setItem(row, 2, QTableWidgetItem(f"{grp['ram_mb']:,.0f} MB"))
             self.dash_top_table.setItem(row, 3, QTableWidgetItem(grp["classification"]))
+        self.dash_top_table.setUpdatesEnabled(True)
 
         if self._page_built[1]:
             self._render_applications_list()
@@ -2142,10 +2154,10 @@ class RamReviveMainWindow(QMainWindow):
             total_mb = sum(float(g["ram_mb"]) for g in selected)
             confirm = QMessageBox.question(
                 self,
-                "Confirm Working-Set Trim",
-                f"Request working-set trimming on {len(selected)} selected application(s) "
-                f"(combined working set: {total_mb:,.1f} MB)?\n\n"
-                "Applications will remain running; Windows may reload trimmed pages as needed.",
+                "Confirm Free Memory",
+                f"Free unused memory for {len(selected)} selected app(s) "
+                f"(using {total_mb:,.1f} MB)?\n\n"
+                "Apps stay open and reload memory automatically if needed.",
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
@@ -2173,7 +2185,7 @@ class RamReviveMainWindow(QMainWindow):
         dlg = BulkCloseConfirmationDialog(
             "Close Selected Apps",
             selected,
-            "Protected system apps and services are excluded.",
+            "Protected Windows, security, and system apps are automatically skipped.",
             self,
             theme=self.config_manager.config.get("theme", "dark"),
         )
@@ -2182,7 +2194,7 @@ class RamReviveMainWindow(QMainWindow):
 
     def _terminate_all_user_apps(self) -> None:
         if self._cleanup_in_progress:
-            QMessageBox.information(self, "RamRevive", "An optimization/cleanup task is already running.")
+            QMessageBox.information(self, "RamRevive", "Cleanup is already running.")
             return
         eligible = [
             g
@@ -2192,13 +2204,13 @@ class RamReviveMainWindow(QMainWindow):
             and not g.get("protected")
         ]
         if not eligible:
-            QMessageBox.information(self, "RamRevive", "No eligible user applications are currently running.")
+            QMessageBox.information(self, "RamRevive", "No open user apps can be closed right now.")
             return
 
         dlg = BulkCloseConfirmationDialog(
             "Close All User Apps",
             eligible,
-            "System, service, security, and unknown processes are excluded.",
+            "Protected Windows, security, and unrecognized processes are automatically skipped.",
             self,
             theme=self.config_manager.config.get("theme", "dark"),
         )
@@ -2362,10 +2374,10 @@ class RamReviveMainWindow(QMainWindow):
             total_mb = sum(float(g["ram_mb"]) for g in selected)
             confirm = QMessageBox.question(
                 self,
-                "Confirm Trim Selected Background Memory",
-                f"Trim working sets for {len(selected)} selected background app(s) "
-                f"(combined working set: {total_mb:,.1f} MB)?\n\n"
-                "Applications remain running; Windows may reload pages if active.",
+                "Confirm Free Background Memory",
+                f"Free unused memory for {len(selected)} selected background app(s) "
+                f"(using {total_mb:,.1f} MB)?\n\n"
+                "Apps stay open and reload memory automatically if needed.",
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
@@ -2395,7 +2407,7 @@ class RamReviveMainWindow(QMainWindow):
         dlg = BulkCloseConfirmationDialog(
             "Close Selected Background Apps",
             selected,
-            "System, service, security, and unknown processes are excluded.",
+            "Protected Windows, security, and unrecognized processes are automatically skipped.",
             self,
             theme=self.config_manager.config.get("theme", "dark"),
         )
@@ -2433,9 +2445,9 @@ class RamReviveMainWindow(QMainWindow):
         if self.config_manager.config.get("confirm_before_cleanup", True):
             confirm = QMessageBox.question(
                 self,
-                "Confirm Clear Memory",
-                f"Request working-set trimming for '{app_group['app_name']}' ({app_group['ram_mb']:,.1f} MB)?\n\n"
-                "This does not close the application. Windows may page data back in if actively used.",
+                "Confirm Free Memory",
+                f"Free unused memory for '{app_group['app_name']}' ({app_group['ram_mb']:,.1f} MB)?\n\n"
+                "The app stays open and loads memory back only if needed.",
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
@@ -2458,10 +2470,10 @@ class RamReviveMainWindow(QMainWindow):
             return
         confirm = QMessageBox.question(
             self,
-            "Confirm Graceful Close",
-            f"Gracefully close '{app_group['app_name']}' ({app_group['process_count']} process(es), "
-            f"{app_group['ram_mb']:,.1f} MB working set)?\n\n"
-            "RamRevive will send a normal close request first so unsaved work can be saved.",
+            "Confirm Close App",
+            f"Close '{app_group['app_name']}' ({app_group['process_count']} process(es), "
+            f"{app_group['ram_mb']:,.1f} MB)?\n\n"
+            "RamRevive asks the app to close normally first so you can save unsaved work.",
         )
         if confirm != QMessageBox.StandardButton.Yes:
             return
@@ -2570,7 +2582,8 @@ class RamReviveMainWindow(QMainWindow):
 
     def _on_force_close_done(self, res: dict[str, Any]) -> None:
         self._cleanup_in_progress = False
-        self._refresh_processes_async()
+        self._run_async(get_memory_stats, self._on_stats_received, silent_errors=True)
+        self._refresh_processes_async(force=True)
         self._refresh_history_views()
         QMessageBox.information(self, "Force Close Result", str(res["details"]))
 
@@ -2607,6 +2620,7 @@ class RamReviveMainWindow(QMainWindow):
         else:
             filtered.sort(key=lambda x: x["name"].lower())
 
+        self.proc_table.setUpdatesEnabled(False)
         self.proc_table.setRowCount(len(filtered))
         for row, p in enumerate(filtered):
             # Reuse cached fallback icon for Windows system/service entries to minimize Shell handle churn
@@ -2619,6 +2633,7 @@ class RamReviveMainWindow(QMainWindow):
             self.proc_table.setItem(row, 3, QTableWidgetItem(f"{p['cpu']:.1f}%"))
             self.proc_table.setItem(row, 4, QTableWidgetItem(p["classification"]))
             self.proc_table.setItem(row, 5, QTableWidgetItem("Protected" if p.get("protected") else "Standard"))
+        self.proc_table.setUpdatesEnabled(True)
 
     def _inspect_selected_process(self) -> None:
         row = self.proc_table.currentRow()
@@ -2796,8 +2811,8 @@ class RamReviveMainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Startup Impact Analysis",
-            f"Enabled Startup Entries: {len(enabled_entries)}\n"
-            f"Currently Running Startup Apps: {len(running_startup)} ({total_mb:,.1f} MB combined working set)\n"
+            f"Enabled Startup Apps: {len(enabled_entries)}\n"
+            f"Running Right Now: {len(running_startup)} ({total_mb:,.1f} MB total RAM)\n"
             f"Top Active Startup Apps: {names}\n\n"
             "Recommendation: Disable non-essential updaters or launchers you rarely use; keep security and driver utilities enabled.",
         )
@@ -2832,9 +2847,11 @@ class RamReviveMainWindow(QMainWindow):
             details=msg,
         )
         if ok:
-            QMessageBox.information(self, "Startup Manager", msg)
+            self.process_manager._startup_cache_time = 0.0
             self._refresh_startup_async()
+            self._refresh_processes_async(force=True)
             self._refresh_history_views()
+            QMessageBox.information(self, "Startup Manager", msg)
         else:
             QMessageBox.warning(self, "Startup Manager", msg)
 
@@ -2858,9 +2875,11 @@ class RamReviveMainWindow(QMainWindow):
             details=msg,
         )
         if ok:
-            QMessageBox.information(self, "Startup Manager", msg)
+            self.process_manager._startup_cache_time = 0.0
             self._refresh_startup_async()
+            self._refresh_processes_async(force=True)
             self._refresh_history_views()
+            QMessageBox.information(self, "Startup Manager", msg)
         else:
             QMessageBox.warning(self, "Startup Manager", msg)
 
@@ -2997,7 +3016,7 @@ class RamReviveMainWindow(QMainWindow):
         self.clear_btn.setEnabled(True)
         self.clear_btn.setText(" Clean RAM")
         self._on_stats_received(report.after_stats)
-        self._refresh_processes_async()
+        self._refresh_processes_async(force=True)
         self._refresh_history_views()
 
         res_dialog = OptimizationResultDialog(report, self)
@@ -3100,11 +3119,19 @@ class RamReviveMainWindow(QMainWindow):
             self.mem_samples_table.setItem(row, 5, QTableWidgetItem(f"{s['pagefile_used']:.2f}"))
             self.mem_samples_table.setItem(row, 6, QTableWidgetItem(f"{s['cpu_percent']:.1f}%"))
 
+        action_labels = {
+            "release_self_gc": "App Cache Cleanup",
+            "trim_working_set": "Free Memory",
+            "graceful_close": "Close App",
+            "bulk_graceful_close": "Close Apps",
+            "force_close": "Force Close",
+        }
         opt_logs = self.db.get_optimization_history(limit=200)
         self.opt_log_table.setRowCount(len(opt_logs))
         for row, o in enumerate(opt_logs):
+            raw_act = str(o["action"])
             self.opt_log_table.setItem(row, 0, QTableWidgetItem(str(o["timestamp"])))
-            self.opt_log_table.setItem(row, 1, QTableWidgetItem(str(o["action"])))
+            self.opt_log_table.setItem(row, 1, QTableWidgetItem(action_labels.get(raw_act, raw_act)))
             self.opt_log_table.setItem(row, 2, QTableWidgetItem(str(o["process_name"])))
             self.opt_log_table.setItem(row, 3, QTableWidgetItem("Done" if o["success"] else "Failed"))
             self.opt_log_table.setItem(row, 4, QTableWidgetItem(f"{o['before_memory']:.1f}"))

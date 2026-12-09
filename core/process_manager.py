@@ -493,14 +493,14 @@ class ProcessManager:
             return None
 
     def graceful_close_process(
-        self, pid: int, expected_create_time: float | None = None, wait_seconds: float = 3.0
+        self, pid: int, expected_create_time: float | None = None, wait_seconds: float = 1.5
     ) -> tuple[bool, str]:
         """
-        Attempt graceful shutdown of a user-selected, non-protected process.
+        Safely close a user-selected, non-protected process.
         Sends WM_CLOSE to visible windows before falling back to terminate(). Never force-kills.
         """
         if self.is_protected(pid, ""):
-            return False, f"Refused to close protected PID {pid}"
+            return False, f"Skipped protected process (PID {pid})"
 
         try:
             proc = psutil.Process(pid)
@@ -512,44 +512,45 @@ class ProcessManager:
                 exe_path = ""
 
             if self.is_protected(pid, name, exe_path):
-                return False, f"Refused to close protected process '{name}' (PID {pid})"
+                return False, f"Skipped protected app '{name}' (PID {pid})"
 
             if expected_create_time is not None and abs(actual_create - expected_create_time) > 1.0:
-                return False, f"PID {pid} creation time mismatch (PID reused); aborted safely"
+                return False, f"'{name}' (PID {pid}) restarted before close (creation time mismatch); skipped"
 
             sent_wm_close = _post_wm_close_to_pid(pid) if sys.platform == "win32" else 0
             if sent_wm_close > 0:
                 try:
                     proc.wait(timeout=wait_seconds)
-                    return True, f"Closed '{name}' (PID {pid}) gracefully"
+                    return True, f"Closed '{name}'"
                 except psutil.TimeoutExpired:
                     return (
                         False,
-                        f"'{name}' (PID {pid}) remained open after close request (may have unsaved work).",
+                        f"'{name}' stayed open (may have unsaved work).",
                     )
             else:
                 proc.terminate()
                 try:
                     proc.wait(timeout=wait_seconds)
-                    return True, f"Terminated '{name}' (PID {pid}) gracefully"
+                    return True, f"Closed '{name}'"
                 except psutil.TimeoutExpired:
-                    return False, f"'{name}' (PID {pid}) remained open after terminate signal"
+                    return False, f"'{name}' did not close in time"
         except psutil.NoSuchProcess:
-            return True, f"Process PID {pid} already exited"
+            return True, f"App (PID {pid}) already closed"
         except psutil.AccessDenied:
-            return False, f"Access denied closing PID {pid} (requires elevated privileges)"
+            return False, f"Permission needed to close PID {pid} (run as Administrator)"
         except Exception as exc:
-            return False, f"Error closing PID {pid}: {exc}"
+            return False, f"Could not close PID {pid}: {exc}"
 
     def graceful_close_application(
         self,
         pids: list[int],
         create_times: dict[int, float] | None = None,
-        wait_seconds: float = 3.0,
+        wait_seconds: float = 1.5,
     ) -> dict[str, Any]:
         """
-        Gracefully close an entire grouped application (all non-protected member PIDs).
-        Sends WM_CLOSE to windowed PIDs first so parent apps exit cleanly, then checks remaining PIDs.
+        Close an entire grouped application cleanly in parallel.
+        Sends WM_CLOSE to windowed PIDs together first so child processes exit naturally,
+        then terminates any remaining non-protected background helpers in one batch.
         """
         ct_map = create_times or {}
         windowed = get_windowed_pids() if sys.platform == "win32" else set()
@@ -559,25 +560,96 @@ class ProcessManager:
         failed_details: list[str] = []
         remaining_pids: list[int] = []
 
+        window_procs: list[tuple[int, psutil.Process, str]] = []
+        helper_procs: list[tuple[int, psutil.Process, str]] = []
+
         for pid in ordered_pids:
-            if not psutil.pid_exists(pid):
-                closed_pids.append(pid)
+            if self.is_protected(pid, ""):
+                remaining_pids.append(pid)
+                failed_details.append(f"Skipped protected PID {pid}")
                 continue
-            ok, msg = self.graceful_close_process(
-                pid, expected_create_time=ct_map.get(pid), wait_seconds=wait_seconds
-            )
-            if ok:
-                closed_pids.append(pid)
-            else:
-                if psutil.pid_exists(pid):
+            try:
+                proc = psutil.Process(pid)
+                name = proc.name()
+                actual_ct = float(proc.create_time())
+                try:
+                    exe_path = proc.exe() or ""
+                except (psutil.AccessDenied, OSError):
+                    exe_path = ""
+
+                if self.is_protected(pid, name, exe_path):
                     remaining_pids.append(pid)
-                    failed_details.append(msg)
+                    failed_details.append(f"Skipped protected app '{name}'")
+                    continue
+                expected_ct = ct_map.get(pid)
+                if expected_ct is not None and abs(actual_ct - expected_ct) > 1.0:
+                    remaining_pids.append(pid)
+                    failed_details.append(f"'{name}' (PID {pid}) creation time mismatch; skipped")
+                    continue
+
+                if pid in windowed and sys.platform == "win32":
+                    sent = _post_wm_close_to_pid(pid)
+                    if sent > 0:
+                        window_procs.append((pid, proc, name))
+                    else:
+                        helper_procs.append((pid, proc, name))
+                else:
+                    helper_procs.append((pid, proc, name))
+            except psutil.NoSuchProcess:
+                closed_pids.append(pid)
+            except psutil.AccessDenied:
+                remaining_pids.append(pid)
+                failed_details.append(f"Permission needed for PID {pid}")
+            except Exception as exc:
+                remaining_pids.append(pid)
+                failed_details.append(f"Could not access PID {pid}: {exc}")
+
+        # 1. Wait once in parallel for all windowed processes to close cleanly
+        if window_procs:
+            _, alive_win = psutil.wait_procs(
+                [p for _, p, _ in window_procs], timeout=min(wait_seconds, 1.5)
+            )
+            alive_set = {p.pid for p in alive_win}
+            for pid, _proc, name in window_procs:
+                if pid in alive_set:
+                    remaining_pids.append(pid)
+                    failed_details.append(f"'{name}' stayed open (may have unsaved work).")
                 else:
                     closed_pids.append(pid)
 
+        # 2. Terminate any still-alive non-windowed child helpers in one parallel batch
+        terminating: list[psutil.Process] = []
+        term_names: dict[int, str] = {}
+        for pid, proc, name in helper_procs:
+            try:
+                if not proc.is_running():
+                    closed_pids.append(pid)
+                    continue
+                proc.terminate()
+                terminating.append(proc)
+                term_names[pid] = name
+            except psutil.NoSuchProcess:
+                closed_pids.append(pid)
+            except psutil.AccessDenied:
+                remaining_pids.append(pid)
+                failed_details.append(f"Access denied closing '{name}' (PID {pid})")
+            except Exception as exc:
+                remaining_pids.append(pid)
+                failed_details.append(f"Could not close '{name}': {exc}")
+
+        if terminating:
+            _, still_alive = psutil.wait_procs(terminating, timeout=min(wait_seconds, 1.0))
+            alive_set = {p.pid for p in still_alive}
+            for proc in terminating:
+                if proc.pid in alive_set:
+                    remaining_pids.append(proc.pid)
+                    failed_details.append(f"'{term_names.get(proc.pid, proc.pid)}' stayed open")
+                else:
+                    closed_pids.append(proc.pid)
+
         all_closed = len(remaining_pids) == 0
         summary = (
-            f"Closed {len(closed_pids)}/{len(pids)} process(es) gracefully."
+            f"Closed {len(closed_pids)} of {len(pids)} process(es)."
             if all_closed
             else "; ".join(failed_details)
         )

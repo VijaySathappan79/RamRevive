@@ -215,7 +215,7 @@ class MemoryAnalyzer:
                     ),
                     affected_process="System-wide",
                     measured_evidence=f"Available: {avail_gb:.2f} GB ({avail_ratio * 100:.1f}% of {total_gb:.2f} GB)",
-                    recommended_action="Close heavy unused applications or consider trimming idle non-critical working sets.",
+                    recommended_action="Close heavy unused apps or free unused memory on high-RAM apps.",
                     confidence="High",
                 )
             )
@@ -227,8 +227,8 @@ class MemoryAnalyzer:
                     title="System Memory Pressure Detected",
                     category="Commit & Paging Pressure",
                     explanation=(
-                        "Low physical headroom combined with high virtual commit usage indicates genuine memory pressure, "
-                        "not harmless filesystem caching."
+                        "Low free RAM paired with high virtual memory usage means Windows is under real memory load, "
+                        "not just holding fast disk cache."
                     ),
                     affected_process=scored_processes[0]["name"] if scored_processes else "System-wide",
                     measured_evidence=f"Commit utilization: {commit_pct:.1f}%, Page-file usage: {swap_pct:.1f}%",
@@ -279,7 +279,7 @@ class MemoryAnalyzer:
                             f"{b_name} spans {b_data['count']} renderer/extension processes consuming a significant share of RAM."
                         ),
                         affected_process=b_name,
-                        measured_evidence=f"{b_data['ram_mb']:.0f} MB working set ({share_pct:.1f}% of physical RAM) across {b_data['count']} processes",
+                        measured_evidence=f"{b_data['ram_mb']:.0f} MB RAM ({share_pct:.1f}% of physical RAM) across {b_data['count']} processes",
                         recommended_action="Close idle browser tabs, use sleeping tabs, or audit heavy browser extensions.",
                         confidence="High",
                     )
@@ -415,38 +415,38 @@ class MemoryAnalyzer:
                     growth_total += hist[-1] - hist[0]
 
         observations: list[str] = [
-            f"Combined Working Set: {ram_mb:.1f} MB ({share_pct:.1f}% of physical RAM) across {proc_count} process(es).",
-            f"Estimated Private/USS Footprint: {priv_mb:.1f} MB | Combined CPU: {cpu:.1f}%.",
-            f"Classification: {app_group.get('classification', 'Unknown')} | Safety: {app_group.get('safety_label', 'Unknown')}.",
+            f"Total RAM Used: {ram_mb:.1f} MB ({share_pct:.1f}% of physical RAM) across {proc_count} process(es).",
+            f"Private RAM: {priv_mb:.1f} MB | CPU: {cpu:.1f}%.",
+            f"Type: {app_group.get('classification', 'Unknown')} | Status: {app_group.get('safety_label', 'Unknown')}.",
         ]
         if max_samples >= 3:
             observations.append(
-                f"Observed Trend ({max_samples} samples): {growth_total:+.1f} MB net change."
+                f"RAM Trend ({max_samples} checks): {growth_total:+.1f} MB change."
             )
         else:
             observations.append(
-                "Observed Trend: Fewer than 3 historical samples yet; keep monitoring to detect sustained leaks."
+                "RAM Trend: Still collecting samples to check for steady growth."
             )
 
         if app_group.get("protected"):
             recommendation = (
-                "Protected process: Do not terminate or trim. High RAM usage on system/security components is managed by Windows."
+                "Protected system or security process: do not close or clean this item."
             )
         elif name_l in BROWSER_EXECUTABLES and share_pct >= 15.0:
             recommendation = (
-                "High browser footprint: Close unused tabs or enable sleeping tabs before using Clear Memory or Close App."
+                "High browser memory use: close unused tabs or use Free Memory / Close App."
             )
         elif share_pct >= 20.0:
             recommendation = (
-                "Large memory consumer: Normal if actively performing heavy work; use Clear Memory to trim idle pages or Close App if unneeded."
+                "Large memory user: normal during heavy work; use Free Memory or Close App if idle."
             )
         elif app_group.get("classification") in ("Background User Application", "Startup Application"):
             recommendation = (
-                "Background/startup app: If you do not need it active right now, you can safely Close App or trim its working set."
+                "Background or startup app: safe to Free Memory or Close App if you are not using it."
             )
         else:
             recommendation = (
-                "Normal footprint: No immediate memory issue detected for this application."
+                "Normal RAM usage: no issues found for this app."
             )
 
         return {

@@ -568,7 +568,7 @@ class SafeOptimizationDialog(QDialog):
             self.table.setItem(row, 2, QTableWidgetItem(cand.category))
 
             combo = QComboBox()
-            combo.addItems(["Skip", "Trim Working Set", "Graceful Close"])
+            combo.addItems(["Skip", "Free Memory", "Close App"])
             combo.setCurrentIndex(1 if row < 3 else 0)
             self.table.setCellWidget(row, 3, combo)
             self._action_combos.append(combo)
@@ -578,7 +578,7 @@ class SafeOptimizationDialog(QDialog):
         btn_row = QHBoxLayout()
         skip_btn = QPushButton("Skip All")
         skip_btn.clicked.connect(lambda: self._set_all_actions(0))
-        trim_all_btn = QPushButton("Trim All")
+        trim_all_btn = QPushButton("Free All")
         trim_all_btn.clicked.connect(lambda: self._set_all_actions(1))
 
         cancel_btn = create_icon_button("close", "Cancel", color=p["text_primary"])
@@ -605,9 +605,9 @@ class SafeOptimizationDialog(QDialog):
         close_list: list[OptimizationCandidate] = []
         for cand, combo in zip(self.candidates, self._action_combos):
             choice = combo.currentText()
-            if choice == "Trim Working Set":
+            if choice == "Free Memory":
                 trim_list.append(cand)
-            elif choice == "Graceful Close":
+            elif choice == "Close App":
                 close_list.append(cand)
         return {
             "release_self_gc": self.self_gc_checkbox.isChecked(),
@@ -654,8 +654,15 @@ class OptimizationResultDialog(QDialog):
         hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
 
+        action_labels = {
+            "release_self_gc": "App Cache Cleanup",
+            "trim_working_set": "Free Memory",
+            "graceful_close": "Close App",
+            "bulk_graceful_close": "Close Apps",
+            "force_close": "Force Close",
+        }
         for row, r in enumerate(report.results):
-            table.setItem(row, 0, QTableWidgetItem(r.action))
+            table.setItem(row, 0, QTableWidgetItem(action_labels.get(r.action, r.action)))
             table.setItem(row, 1, QTableWidgetItem(r.process_name))
             table.setItem(row, 2, QTableWidgetItem("Done" if r.success else "Skipped"))
             table.setItem(row, 3, QTableWidgetItem(f"{r.before_mb:.1f}"))
@@ -1016,8 +1023,8 @@ class ProcessDetailsDialog(QDialog):
         details_text = (
             f"Type: {proc_info.get('classification') or proc_info.get('category', 'Unknown')}   •   "
             f"Publisher: {proc_info.get('publisher', 'Unknown')}   •   Started: {ct_str}\n"
-            f"Working Set: {proc_info.get('ram_mb', 0.0):,.1f} MB   •   "
-            f"Private: {proc_info.get('private_mb', 0.0):,.1f} MB   •   "
+            f"Active RAM: {proc_info.get('ram_mb', 0.0):,.1f} MB   •   "
+            f"Private RAM: {proc_info.get('private_mb', 0.0):,.1f} MB   •   "
             f"CPU: {proc_info.get('cpu', 0.0):.1f}%   •   Threads: {threads_val}   •   Handles: {handles_val}\n"
             f"Location: {proc_info.get('exe') or 'System / Restricted'}"
         )
@@ -1062,7 +1069,7 @@ class ProcessDetailsDialog(QDialog):
 
         trim_btn = create_icon_button(
             "trim",
-            "Free unused memory (trim working set)",
+            "Free unused memory",
             color=p["accent"] if can_trim else p["text_muted"],
             object_name="IconPrimaryBtn" if can_trim else "IconBtn",
         )
@@ -1071,7 +1078,7 @@ class ProcessDetailsDialog(QDialog):
 
         close_proc_btn = create_icon_button(
             "close",
-            "Graceful close",
+            "Close app normally",
             color=p["warning"] if can_close else p["text_muted"],
             object_name="IconWarnBtn" if can_close else "IconBtn",
         )
@@ -1151,17 +1158,17 @@ class SelfDiagnosticsDialog(QDialog):
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
 
         rows = [
-            ("Working Set", f"{snapshot.get('ws_mb', 0.0):.1f} MB"),
-            ("Private Working Set (USS)", f"{snapshot.get('private_ws_mb', 0.0):.1f} MB"),
-            ("Private Bytes", f"{snapshot.get('private_bytes_mb', 0.0):.1f} MB"),
+            ("Active RAM", f"{snapshot.get('ws_mb', 0.0):.1f} MB"),
+            ("Dedicated RAM", f"{snapshot.get('private_ws_mb', 0.0):.1f} MB"),
+            ("Reserved RAM", f"{snapshot.get('private_bytes_mb', 0.0):.1f} MB"),
             ("CPU Usage", f"{snapshot.get('cpu_pct', 0.0):.2f}%"),
             ("Threads", str(snapshot.get("threads", 0))),
-            ("OS Handles", str(snapshot.get("handles", 0))),
-            ("Monitoring Worker", str(snapshot.get("monitor_status", "Paused"))),
-            ("SQLite Database Size", f"{snapshot.get('db_size_kb', 0.0):.1f} KB"),
-            ("Icon Cache Entries", f"{snapshot.get('icon_cache_count', 0)} / {snapshot.get('icon_cache_max', 96)}"),
-            ("Memory Growth Trend", str(snapshot.get("growth_trend", "Stable"))),
-            ("Application Uptime", str(snapshot.get("uptime_str", "0s"))),
+            ("System Handles", str(snapshot.get("handles", 0))),
+            ("Background Monitor", str(snapshot.get("monitor_status", "Paused"))),
+            ("History Database Size", f"{snapshot.get('db_size_kb', 0.0):.1f} KB"),
+            ("Cached App Icons", f"{snapshot.get('icon_cache_count', 0)} / {snapshot.get('icon_cache_max', 96)}"),
+            ("RAM Trend", str(snapshot.get('growth_trend', 'Stable'))),
+            ("App Uptime", str(snapshot.get('uptime_str', '0s'))),
         ]
         table.setRowCount(len(rows))
         for idx, (k, v) in enumerate(rows):
