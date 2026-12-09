@@ -3,5 +3,6 @@ psutil
 pyqtgraph
 matplotlib
 pywin32
+pyinstaller
 pytest
 pytest-cov

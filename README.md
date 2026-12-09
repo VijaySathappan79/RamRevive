@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/VijaySathappan79/RamRevive)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![GUI](https://img.shields.io/badge/UI-PySide6%20%2B%20PyQtGraph-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![Tests](https://img.shields.io/badge/Pytest-37%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
+[![Tests](https://img.shields.io/badge/Pytest-39%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
 
 </div>
 
@@ -151,10 +151,10 @@ python main.py
 
 ## Testing & Verification
 
-Run bytecode compilation, dependency checks, the full **37-test** `pytest` suite, and coverage analysis:
+Run bytecode compilation, dependency checks, the full **39-test** `pytest` suite, and coverage analysis:
 
 ```cmd
-python -m compileall -q core ui main.py
+python -m compileall -q core ui main.py build_exe.py
 python -m pip check
 python -m pytest tests -v
 python -m pytest tests --cov=core --cov=ui --cov-report=term-missing
@@ -163,30 +163,36 @@ python -m pytest tests --cov=core --cov=ui --cov-report=term-missing
 **Latest Verified Run:**
 - `compileall`: Exit `0`
 - `pip check`: `No broken requirements found.`
-- `pytest`: **37 passed** (`81%` total coverage; `91%` on `core/analyzer.py` & `core/optimizer.py`, `95%` on `core/safety.py`, `97%` on `ui/components.py`).
+- `pytest`: **39 passed** (`81%` total coverage across `core/` & `ui/`).
 - Measured offscreen performance: `0.21s` startup, `0.02%` avg idle CPU during monitoring, `~85–92 MB` private USS memory.
 
 ---
 
-## Packaging a Windows Executable (PyInstaller)
+## Packaging a Windows Executable (`.exe` Builder)
+
+RamRevive includes a built-in `.exe` builder ([build_exe.bat](file:///d:/RamRevive/build_exe.bat) and [build_exe.py](file:///d:/RamRevive/build_exe.py)) that packages `main.py`, `config.json`, and `assets/icon.ico` using `python -m PyInstaller`.
+
+### One-Click Build (CMD / Double-Click)
 
 ```cmd
-pip install pyinstaller
+build_exe.bat
 ```
 
-**Recommended `--onedir` build:**
+- Default (`onefile`): outputs a standalone `dist\RamRevive.exe`.
+- Folder distribution (`onedir`):
 
 ```cmd
-python -m PyInstaller --noconfirm --clean --windowed --onedir --icon assets\icon.ico --add-data "config.json;." --add-data "assets;assets" --name RamRevive main.py
+build_exe.bat onedir
 ```
 
-**Single-file `--onefile` build:**
+Or run the Python builder directly:
 
 ```cmd
-python -m PyInstaller --noconfirm --clean --windowed --onefile --icon assets\icon.ico --add-data "config.json;." --add-data "assets;assets" --name RamRevive main.py
+python build_exe.py --mode onefile
+python build_exe.py --mode onedir
 ```
 
-> **Windows Smart App Control / WDAC Note:** On machines enforcing strict Application Control policies, unsigned locally built `.exe` binaries may be blocked until code-signed or allowlisted. Launching via `python main.py` runs normally.
+> **Windows Smart App Control / WDAC Note:** On machines enforcing strict Application Control policies, unsigned locally built `.exe` binaries may be blocked until code-signed or allowlisted. Launching via `pythonw.exe main.py` or `python main.py` runs normally.
 
 ---
 
