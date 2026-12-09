@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 import build_exe
+import build_msix
 
 
 def test_build_pyinstaller_command_modes() -> None:
@@ -38,3 +40,38 @@ def test_resolve_python_and_missing_pyinstaller_error() -> None:
         with pytest.raises(RuntimeError, match="PyInstaller is not installed"):
             build_exe.build_executable(mode="onefile", clean=False)
         assert build_exe.main(["--mode", "onefile", "--no-clean"]) == 1
+
+
+def test_msix_manifest_logos_and_staging(tmp_path: Path) -> None:
+    fake_onedir = tmp_path / "onedir"
+    fake_onedir.mkdir()
+    (fake_onedir / "RamRevive.exe").write_text("exe", encoding="utf-8")
+
+    staging = tmp_path / "staging"
+    out = build_msix.stage_msix_layout(
+        onedir_path=fake_onedir,
+        staging_dir=staging,
+        manifest_template=build_exe.ROOT_DIR / "AppxManifest.xml",
+        icon_path=build_exe.ROOT_DIR / "assets" / "icon.ico",
+        identity_name="TestPub.RamRevive",
+        publisher="CN=12345678-1234-1234-1234-1234567890AB",
+        publisher_display_name="Test Publisher",
+        version="1.2.3.0",
+    )
+
+    manifest_path = out / "AppxManifest.xml"
+    assert manifest_path.is_file()
+    tree = ET.parse(manifest_path)
+    root = tree.getroot()
+    base_ns = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"
+    ident = root.find(f"{base_ns}Identity")
+    assert ident is not None
+    assert ident.get("Name") == "TestPub.RamRevive"
+    assert ident.get("Publisher") == "CN=12345678-1234-1234-1234-1234567890AB"
+    assert ident.get("Version") == "1.2.3.0"
+    pub_disp = root.find(f"{base_ns}Properties/{base_ns}PublisherDisplayName")
+    assert pub_disp is not None and pub_disp.text == "Test Publisher"
+
+    for logo_name in ("StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png", "Wide310x150Logo.png"):
+        logo_file = out / "Assets" / logo_name
+        assert logo_file.is_file() and logo_file.stat().st_size > 100

@@ -10,7 +10,7 @@
 [![Download EXE](https://img.shields.io/badge/Download-RamRevive.exe-00A8FF?style=for-the-badge&logo=windows-terminal&logoColor=white)](https://github.com/VijaySathappan79/RamRevive/raw/main/RamRevive.exe)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![GUI](https://img.shields.io/badge/UI-PySide6%20Native-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![Tests](https://img.shields.io/badge/Pytest-47%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
+[![Tests](https://img.shields.io/badge/Pytest-48%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
 
 </div>
 
@@ -170,7 +170,7 @@ python main.py
 
 ## Testing & Verification
 
-Run bytecode compilation, dependency checks, the full **47-test** `pytest` suite, and coverage analysis:
+Run bytecode compilation, dependency checks, the full **48-test** `pytest` suite, and coverage analysis:
 
 ```cmd
 python -m compileall -q core ui main.py build_exe.py
@@ -216,6 +216,13 @@ Or run the Python builder directly:
 python build_exe.py --mode onefile
 python build_exe.py --mode onedir
 ```
+
+### Microsoft Store Packaging (`MSIX`)
+RamRevive includes ready-to-use Store packaging templates and automation:
+- [`build_msix.py`](build_msix.py) — builds `ONEDIR`, renders Store PNG logo assets, injects Partner Center identity values, and packs `dist\RamRevive_<version>_x64.msix` via Windows SDK `makeappx.exe`.
+- [`AppxManifest.xml`](AppxManifest.xml) — Windows 10/11 Desktop Bridge manifest (`Windows.FullTrustApplication` + `runFullTrust`).
+- [`PRIVACY.md`](PRIVACY.md) — Privacy policy URL required by Microsoft Partner Center.
+- [`STORE_SUBMISSION.md`](STORE_SUBMISSION.md) — Complete Partner Center checklist & `runFullTrust` justification template.
 
 ---
 
