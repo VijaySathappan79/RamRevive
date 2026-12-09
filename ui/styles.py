@@ -284,6 +284,12 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         font-size: {base_pt}px;
         font-weight: 500;
     }}
+    QPushButton#NavButton[collapsed="true"] {{
+        padding: 9px 0px;
+        padding-left: 15px;
+        padding-right: 15px;
+        text-align: center;
+    }}
     QPushButton#NavButton:hover {{
         background-color: {p["bg_card_alt"]};
         color: {p["text_primary"]};

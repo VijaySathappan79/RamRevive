@@ -291,17 +291,26 @@ class RamReviveMainWindow(QMainWindow):
         self.sidebar = QFrame()
         self.sidebar.setObjectName("Sidebar")
         self.sidebar.setFixedWidth(232)
-        sb_layout = QVBoxLayout(self.sidebar)
-        sb_layout.setContentsMargins(12, 16, 12, 14)
-        sb_layout.setSpacing(5)
+        self.sb_layout = QVBoxLayout(self.sidebar)
+        self.sb_layout.setContentsMargins(12, 16, 12, 14)
+        self.sb_layout.setSpacing(5)
 
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(10)
+        self.brand_grid = QGridLayout()
+        self.brand_grid.setContentsMargins(0, 0, 0, 0)
+        self.brand_grid.setHorizontalSpacing(10)
+        self.brand_grid.setVerticalSpacing(8)
+
         self.logo_lbl = QLabel()
         self.logo_lbl.setFixedSize(32, 32)
         if self.icon_path.exists():
-            self.logo_lbl.setPixmap(QPixmap(str(self.icon_path)).scaled(30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        brand_col = QVBoxLayout()
+            self.logo_lbl.setPixmap(
+                QPixmap(str(self.icon_path)).scaled(
+                    30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
+            )
+        self.brand_text_widget = QWidget()
+        brand_col = QVBoxLayout(self.brand_text_widget)
+        brand_col.setContentsMargins(0, 0, 0, 0)
         brand_col.setSpacing(1)
         self.brand_lbl = QLabel("RamRevive")
         self.brand_lbl.setStyleSheet("font-size: 17px; font-weight: 700;")
@@ -313,16 +322,17 @@ class RamReviveMainWindow(QMainWindow):
 
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
         self.collapse_btn = create_icon_button(
-            "chevron_left", "Collapse or expand sidebar", color=p_init["text_secondary"], icon_size=16
+            "chevron_left", "Collapse sidebar", color=p_init["text_secondary"], icon_size=16
         )
         self._themed_buttons.append((self.collapse_btn, "chevron_left", "text_secondary"))
         self.collapse_btn.clicked.connect(self._toggle_sidebar)
 
-        brand_row.addWidget(self.logo_lbl)
-        brand_row.addLayout(brand_col, 1)
-        brand_row.addWidget(self.collapse_btn)
-        sb_layout.addLayout(brand_row)
-        sb_layout.addSpacing(10)
+        self.brand_grid.addWidget(self.logo_lbl, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.brand_grid.addWidget(self.brand_text_widget, 0, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.brand_grid.addWidget(self.collapse_btn, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+        self.brand_grid.setColumnStretch(1, 1)
+        self.sb_layout.addLayout(self.brand_grid)
+        self.sb_layout.addSpacing(10)
 
         nav_specs = [
             ("Dashboard", "dashboard"),
@@ -343,23 +353,24 @@ class RamReviveMainWindow(QMainWindow):
             btn.setIcon(make_vector_icon(icon_name, p_init["text_secondary"], 18))
             btn.setIconSize(QSize(18, 18))
             btn.setObjectName("NavButton")
+            btn.setProperty("collapsed", "false")
             btn.setCheckable(True)
             btn.setToolTip(label)
             btn.clicked.connect(lambda checked=False, i=idx: self._switch_page(i))
-            sb_layout.addWidget(btn)
+            self.sb_layout.addWidget(btn)
             self.nav_buttons.append(btn)
 
-        sb_layout.addStretch(1)
+        self.sb_layout.addStretch(1)
 
         admin_status = "Admin" if is_admin() else "Standard"
         self.priv_label = QLabel(admin_status)
         self.priv_label.setObjectName("MutedText")
-        sb_layout.addWidget(self.priv_label)
+        self.sb_layout.addWidget(self.priv_label)
 
         self.protected_badge = QLabel("Protected")
         self.protected_badge.setObjectName("BadgeProtected")
         self.protected_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sb_layout.addWidget(self.protected_badge)
+        self.sb_layout.addWidget(self.protected_badge)
 
         main_layout.addWidget(self.sidebar)
 
@@ -440,25 +451,48 @@ class RamReviveMainWindow(QMainWindow):
     def _toggle_sidebar(self) -> None:
         self._sidebar_collapsed = not self._sidebar_collapsed
         p = get_palette(self.config_manager.config.get("theme", "dark"))
+
+        self.brand_grid.removeWidget(self.logo_lbl)
+        self.brand_grid.removeWidget(self.brand_text_widget)
+        self.brand_grid.removeWidget(self.collapse_btn)
+
         if self._sidebar_collapsed:
             self.sidebar.setFixedWidth(68)
-            self.brand_lbl.setVisible(False)
-            self.tagline_lbl.setVisible(False)
+            self.sb_layout.setContentsMargins(8, 14, 8, 14)
+            self.brand_text_widget.setVisible(False)
             self.priv_label.setVisible(False)
             self.protected_badge.setVisible(False)
+
+            self.brand_grid.setColumnStretch(0, 1)
+            self.brand_grid.setColumnStretch(1, 0)
+            self.brand_grid.addWidget(self.logo_lbl, 0, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.brand_grid.addWidget(self.collapse_btn, 1, 0, Qt.AlignmentFlag.AlignHCenter)
+
+            self.collapse_btn.setToolTip("Expand sidebar")
             self.collapse_btn.setIcon(make_vector_icon("chevron_right", p["text_secondary"], 16))
-            for idx, btn in enumerate(self.nav_buttons):
+            self._themed_buttons = [
+                (b, "chevron_right" if b is self.collapse_btn else n, r)
+                for b, n, r in self._themed_buttons
+            ]
+            for btn in self.nav_buttons:
                 btn.setText("")
-                self._themed_buttons = [
-                    (b, "chevron_right" if b is self.collapse_btn else n, r)
-                    for b, n, r in self._themed_buttons
-                ]
+                btn.setProperty("collapsed", "true")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
         else:
             self.sidebar.setFixedWidth(232)
-            self.brand_lbl.setVisible(True)
-            self.tagline_lbl.setVisible(True)
+            self.sb_layout.setContentsMargins(12, 16, 12, 14)
+            self.brand_text_widget.setVisible(True)
             self.priv_label.setVisible(True)
             self.protected_badge.setVisible(True)
+
+            self.brand_grid.setColumnStretch(0, 0)
+            self.brand_grid.setColumnStretch(1, 1)
+            self.brand_grid.addWidget(self.logo_lbl, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.brand_grid.addWidget(self.brand_text_widget, 0, 1, Qt.AlignmentFlag.AlignVCenter)
+            self.brand_grid.addWidget(self.collapse_btn, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+
+            self.collapse_btn.setToolTip("Collapse sidebar")
             self.collapse_btn.setIcon(make_vector_icon("chevron_left", p["text_secondary"], 16))
             self._themed_buttons = [
                 (b, "chevron_left" if b is self.collapse_btn else n, r)
@@ -466,6 +500,9 @@ class RamReviveMainWindow(QMainWindow):
             ]
             for btn, label in zip(self.nav_buttons, self._nav_labels):
                 btn.setText(f"  {label}")
+                btn.setProperty("collapsed", "false")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
 
     def _wrap_scroll(self, widget: QWidget) -> QScrollArea:
         widget.setObjectName("ScrollContent")
