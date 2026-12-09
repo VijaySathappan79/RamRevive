@@ -8,9 +8,10 @@ This guide walks through packaging and submitting **RamRevive** as an official W
 1. Sign up as an **Individual Developer** at [storedeveloper.microsoft.com](https://storedeveloper.microsoft.com) and complete identity verification *(check current onboarding fee details shown in Partner Center)*.
 2. In **Partner Center** -> **Apps and games** -> **New product** -> **Windows app**, reserve the name **RamRevive**.
 3. Open **Product management** -> **Product Identity** and note your exact:
-   - `Package/Identity/Name` (e.g., `VijaySathappan79.RamRevive` or Microsoft-assigned prefix)
-   - `Package/Identity/Publisher` (`CN=...`)
-   - `Package/Properties/PublisherDisplayName`
+   - `Package/Identity/Name`: `VijaySathappan.RamRevive`
+   - `Package/Identity/Publisher`: `CN=FE51C3DD-07C2-4887-A91B-773E60047E07`
+   - `Package/Properties/PublisherDisplayName`: `Vijay Sathappan`
+   - **Store ID / Link**: `9PDBT9QX5Q92` (`https://apps.microsoft.com/detail/9PDBT9QX5Q92`)
 
 ---
 
@@ -19,14 +20,11 @@ This guide walks through packaging and submitting **RamRevive** as an official W
    ```cmd
    python -m pip install --upgrade pyinstaller
    ```
-2. Package RamRevive directly with your exact reserved Partner Center identity values (or double-click [`build_msix.bat`](build_msix.bat)):
+2. Package RamRevive directly with the configured Store identity (or double-click [`build_msix.bat`](build_msix.bat)):
    ```cmd
-   python build_msix.py ^
-     --identity-name "YOUR_RESERVED_IDENTITY_NAME" ^
-     --publisher "CN=YOUR-RESERVED-PUBLISHER-GUID" ^
-     --publisher-display-name "Your Display Name" ^
-     --version 1.2.0.0
+   .venv\Scripts\python.exe -B build_msix.py
    ```
+   Or override values explicitly via CLI flags (`--identity-name`, `--publisher`, `--publisher-display-name`, `--version`).
    This builds the PyInstaller `ONEDIR` bundle (`dist\RamRevive\`), renders Store PNG tile assets (`StoreLogo.png`, `Square44x44Logo.png`, `Square150x150Logo.png`, `Wide310x150Logo.png`), customizes `AppxManifest.xml`, and outputs:
    ```text
    dist\RamRevive_1.2.0.0_x64.msix
