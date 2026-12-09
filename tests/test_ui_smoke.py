@@ -314,3 +314,39 @@ def test_main_window_lifecycle_all_9_pages_and_actions(tmp_path: Path) -> None:
 
     win._quit_application()
     app.processEvents()
+
+
+def test_splash_screen_and_dual_icons(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    import main as main_mod
+
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path("d:/RamRevive/assets/icon.ico"), assets_dir / "icon.ico")
+    shutil.copy(Path("d:/RamRevive/assets/taskbar.ico"), assets_dir / "taskbar.ico")
+
+    splash = main_mod.build_splash_screen(assets_dir / "icon.ico")
+    assert not splash.pixmap().isNull()
+    assert splash.pixmap().width() == 440
+    assert splash.pixmap().height() == 260
+    splash.close()
+
+    assert main_mod.resolve_icon_file(tmp_path, "taskbar.ico") == assets_dir / "taskbar.ico"
+    assert main_mod.resolve_icon_file(tmp_path, "missing.ico") == assets_dir / "icon.ico"
+
+    with (
+        patch("ui.dashboard.get_memory_stats", return_value={
+            "total": 16 * 1024 ** 3, "available": 8 * 1024 ** 3, "used": 8 * 1024 ** 3,
+            "free": 8 * 1024 ** 3, "percent": 50.0, "cached": 1024 ** 3,
+            "commit_used": 9 * 1024 ** 3, "commit_limit": 20 * 1024 ** 3, "commit_percent": 45.0,
+            "swap_total": 4 * 1024 ** 3, "swap_used": 1024 ** 3, "swap_percent": 25.0,
+            "cpu": 10.0, "process_count": 50, "uptime_seconds": 3600, "timestamp": 1.0,
+        }),
+        patch("ui.dashboard.RamReviveMainWindow._refresh_processes_async"),
+    ):
+        win = RamReviveMainWindow(base_dir=tmp_path)
+        assert win.taskbar_icon_path == assets_dir / "taskbar.ico"
+        assert win.icon_path == assets_dir / "icon.ico"
+        assert not win.windowIcon().isNull()
+        win._quit_application()
+        app.processEvents()

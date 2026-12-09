@@ -7,9 +7,10 @@
 *Intelligent RAM Monitoring, Process Diagnostics, Safe Working-Set Optimization, and Virtual Memory Management for Windows 10 & Windows 11.*
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/VijaySathappan79/RamRevive)
+[![Download EXE](https://img.shields.io/badge/Download-RamRevive.exe-00A8FF?style=for-the-badge&logo=windows-terminal&logoColor=white)](https://github.com/VijaySathappan79/RamRevive/raw/main/RamRevive.exe)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![GUI](https://img.shields.io/badge/UI-PySide6%20Native-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![Tests](https://img.shields.io/badge/Pytest-43%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
+[![Tests](https://img.shields.io/badge/Pytest-44%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
 
 </div>
 
@@ -64,14 +65,18 @@ flowchart LR
 
 ```text
 RamRevive/
-├── main.py                              # Entry point & rotating file logger
+├── RamRevive.exe                        # Portable standalone Windows 10/11 application
+├── main.py                              # Entry point, splash screen, resource resolution & logger
 ├── config.json                          # Validated configuration defaults
 ├── requirements.txt                     # Python dependencies
+├── build_exe.py                         # PyInstaller .exe builder script
+├── build_exe.bat                        # One-click Windows .exe build launcher
 ├── README.md                            # Project documentation
 ├── .gitignore                           # Ignores .venv, build, dist, caches, runtime DB/logs
-├── .gitattributes                       # Line-ending & binary rules
+├── .gitattributes                       # Line-ending & binary rules (*.ico, *.exe)
 ├── assets/
-│   └── icon.ico                         # Application & tray icon
+│   ├── taskbar.ico                      # Windows taskbar, window, tray & EXE icon
+│   └── icon.ico                         # Startup splash screen & sidebar logo icon
 ├── data/
 │   └── .gitkeep                         # Runtime SQLite database & logs stored here
 ├── core/
@@ -88,11 +93,13 @@ RamRevive/
 │   └── styles.py                        # Near-black Dark, Light & System QSS themes
 └── tests/
     ├── test_analyzer.py                 # Analyzer, classification, grouping & config tests
+    ├── test_builder.py                  # Standalone .exe PyInstaller builder tests
     ├── test_database_and_monitor.py     # SQLite migration, corrupt recovery & MonitorWorker tests
     ├── test_optimizer.py                # Safety guards, PID-reuse, trim & bulk-close tests
+    ├── test_performance_and_leaks.py    # Memory footprint & resource-growth tests
     ├── test_process_and_safety.py       # SafetyEngine & AccessDenied edge-case tests
     ├── test_system_and_windows_api.py   # Win32, PowerShell timeout, startup & VM tests
-    └── test_ui_smoke.py                 # Offscreen Qt UI tests across all 9 pages & dialogs
+    └── test_ui_smoke.py                 # Offscreen Qt UI, splash & icon tests across all 9 pages
 ```
 
 ---
@@ -124,11 +131,23 @@ RamRevive never mixes incompatible memory counters into fake totals:
 
 ## Quick Start
 
-### Prerequisites
+### Option 1 — Download & Run Windows `.exe` (No Python Required)
+
+1. Download [**RamRevive.exe**](https://github.com/VijaySathappan79/RamRevive/raw/main/RamRevive.exe) directly from this repository.
+2. Double-click `RamRevive.exe` to launch:
+   - Displays the **RamRevive** splash screen (`assets/icon.ico`).
+   - Uses `assets/taskbar.ico` on the Windows taskbar, window title bar, and system tray.
+   - Automatically stores `config.json` and `data/ramrevive.db` alongside the `.exe` (or in `%LOCALAPPDATA%\RamRevive` if launched from a read-only folder).
+
+> **Windows Smart App Control / WDAC Note:** On PCs enforcing strict Application Control policies, unsigned `.exe` binaries may be blocked until code-signed or allowlisted. In that case, run directly from Python source using Option 2 below.
+
+### Option 2 — Run from Python Source
+
+#### Prerequisites
 - **OS:** Windows 10 or Windows 11 (64-bit)
 - **Python:** 3.11+ (3.12+ recommended)
 
-### Installation & Launch (Windows CMD)
+#### Installation & Launch (Windows CMD)
 
 ```cmd
 git clone https://github.com/VijaySathappan79/RamRevive.git
@@ -151,7 +170,7 @@ python main.py
 
 ## Testing & Verification
 
-Run bytecode compilation, dependency checks, the full **43-test** `pytest` suite, and coverage analysis:
+Run bytecode compilation, dependency checks, the full **44-test** `pytest` suite, and coverage analysis:
 
 ```cmd
 python -m compileall -q core ui main.py build_exe.py
@@ -176,7 +195,7 @@ python -m pytest tests --cov=core --cov=ui --cov-report=term-missing
 
 ## Packaging a Windows Executable (`.exe` Builder)
 
-RamRevive includes a built-in `.exe` builder ([build_exe.bat](file:///d:/RamRevive/build_exe.bat) and [build_exe.py](file:///d:/RamRevive/build_exe.py)) that packages `main.py`, `config.json`, and `assets/icon.ico` using `python -m PyInstaller`.
+RamRevive includes a built-in `.exe` builder ([`build_exe.bat`](build_exe.bat) and [`build_exe.py`](build_exe.py)) that packages `main.py`, `config.json`, `assets/taskbar.ico` (taskbar/EXE icon), and `assets/icon.ico` (splash/brand icon) using `python -m PyInstaller` while excluding unused heavy packages.
 
 ### One-Click Build (CMD / Double-Click)
 
@@ -184,7 +203,7 @@ RamRevive includes a built-in `.exe` builder ([build_exe.bat](file:///d:/RamRevi
 build_exe.bat
 ```
 
-- Default (`onefile`): outputs a standalone `dist\RamRevive.exe`.
+- Default (`onefile`): outputs a standalone [`RamRevive.exe`](RamRevive.exe) in the project root directory and cleans temporary `build/`/`dist/` folders.
 - Folder distribution (`onedir`):
 
 ```cmd
@@ -198,14 +217,12 @@ python build_exe.py --mode onefile
 python build_exe.py --mode onedir
 ```
 
-> **Windows Smart App Control / WDAC Note:** On machines enforcing strict Application Control policies, unsigned locally built `.exe` binaries may be blocked until code-signed or allowlisted. Launching via `pythonw.exe main.py` or `python main.py` runs normally.
-
 ---
 
 ## Configuration & Database
 
 ### `config.json`
-User settings are validated and persisted to [config.json](file:///d:/RamRevive/config.json) (`theme`, `accent_color`, `ui_scale`, `refresh_interval`, `auto_monitoring`, `auto_optimization`, `confirm_before_cleanup`, `memory_warning_threshold`, `memory_critical_threshold`, `history_retention_days`, `process_history_retention_days`, `protected_processes`).
+User settings are validated and persisted to [`config.json`](config.json) (`theme`, `accent_color`, `ui_scale`, `refresh_interval`, `auto_monitoring`, `auto_optimization`, `confirm_before_cleanup`, `memory_warning_threshold`, `memory_critical_threshold`, `history_retention_days`, `process_history_retention_days`, `protected_processes`).
 
 ### SQLite (`data/ramrevive.db`)
 Created automatically at runtime in WAL mode with five tables (`memory_history`, `process_history`, `optimization_history`, `startup_history`, `analysis_history`) and automatic corruption recovery. Sensitive command-line arguments are never persisted.

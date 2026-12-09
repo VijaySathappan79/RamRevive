@@ -23,9 +23,9 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build complete! Output is in the dist\ folder.
+echo Build complete!
 if "%MODE%"=="onefile" (
-    echo Executable: "%cd%\dist\RamRevive.exe"
+    echo Standalone Executable: "%cd%\RamRevive.exe"
 ) else (
     echo Executable: "%cd%\dist\RamRevive\RamRevive.exe"
 )

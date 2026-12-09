@@ -4,16 +4,52 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
 def resolve_base_dir() -> Path:
-    """Resolve base directory cleanly for both source execution and PyInstaller bundles."""
+    """Resolve executable or script directory for source runs and frozen bundles."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
+
+
+def resolve_resource_dir() -> Path:
+    """Resolve bundled read-only assets directory (_MEIPASS when frozen)."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass).resolve()
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def resolve_writable_dir(base_dir: Path) -> Path:
+    """Use base_dir if writable; otherwise fall back to %LOCALAPPDATA%\\RamRevive."""
+    try:
+        test_dir = base_dir / "data"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        probe = test_dir / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return base_dir
+    except OSError:
+        local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        fallback = Path(local_app_data) / "RamRevive"
+        (fallback / "data").mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+def resolve_icon_file(resource_dir: Path, filename: str, fallback: str = "icon.ico") -> Path:
+    """Locate an icon in bundled assets with clean fallback."""
+    primary = resource_dir / "assets" / filename
+    if primary.exists():
+        return primary
+    return resource_dir / "assets" / fallback
 
 
 def configure_logging(base_dir: Path, level_name: str = "INFO") -> None:
@@ -35,9 +71,79 @@ def configure_logging(base_dir: Path, level_name: str = "INFO") -> None:
     )
 
 
+def build_splash_screen(icon_path: Path):
+    """Build a crisp near-black QSplashScreen displaying the RamRevive brand icon."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+    from PySide6.QtWidgets import QSplashScreen
+
+    width, height = 440, 260
+    pixmap = QPixmap(width, height)
+    pixmap.fill(QColor("#080A0E"))
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+    grad = QLinearGradient(0, 0, 0, height)
+    grad.setColorAt(0.0, QColor("#0B0E14"))
+    grad.setColorAt(1.0, QColor("#07090D"))
+    painter.fillRect(0, 0, width, height, grad)
+
+    # Top accent bar + subtle frame border
+    painter.fillRect(0, 0, width, 3, QColor("#00A8FF"))
+    painter.setPen(QPen(QColor("#232A38"), 1))
+    painter.drawRect(0, 0, width - 1, height - 1)
+
+    if icon_path.exists():
+        raw_logo = QPixmap(str(icon_path))
+        if raw_logo.isNull():
+            raw_logo = QIcon(str(icon_path)).pixmap(96, 96)
+        if not raw_logo.isNull():
+            target_size = 96
+            logo = raw_logo.scaled(
+                target_size,
+                target_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap((width - target_size) // 2, 26, logo)
+
+    painter.setPen(QColor("#F5F7FA"))
+    painter.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
+    painter.drawText(0, 136, width, 34, Qt.AlignmentFlag.AlignCenter, "RamRevive")
+
+    painter.setPen(QColor("#8D99AE"))
+    painter.setFont(QFont("Segoe UI", 9))
+    painter.drawText(
+        0,
+        170,
+        width,
+        22,
+        Qt.AlignmentFlag.AlignCenter,
+        "Smarter Memory. Faster Performance.",
+    )
+    painter.end()
+
+    splash = QSplashScreen(
+        pixmap,
+        Qt.WindowType.SplashScreen
+        | Qt.WindowType.FramelessWindowHint
+        | Qt.WindowType.WindowStaysOnTopHint,
+    )
+    splash.showMessage(
+        "Initializing memory engine...\n",
+        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
+        QColor("#00A8FF"),
+    )
+    return splash
+
+
 def main() -> int:
     base_dir = resolve_base_dir()
-    configure_logging(base_dir)
+    resource_dir = resolve_resource_dir()
+    writable_dir = resolve_writable_dir(base_dir)
+    configure_logging(writable_dir)
     logger = logging.getLogger("ramrevive.main")
 
     if sys.platform == "win32":
@@ -49,7 +155,8 @@ def main() -> int:
         logger.warning("RamRevive is designed for Windows 10/11; running in limited mode.")
 
     try:
-        from PySide6.QtGui import QIcon
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QIcon
         from PySide6.QtWidgets import QApplication
     except ImportError as exc:
         logger.critical("PySide6 is required to run RamRevive: %s", exc)
@@ -62,12 +169,32 @@ def main() -> int:
     app.setStyle("Fusion")
     app.setApplicationName("RamRevive")
     app.setOrganizationName("RamRevive")
-    icon_path = base_dir / "assets" / "icon.ico"
-    if icon_path.exists():
-        app.setWindowIcon(QIcon(str(icon_path)))
 
-    window = RamReviveMainWindow(base_dir=base_dir)
+    taskbar_icon_path = resolve_icon_file(resource_dir, "taskbar.ico", fallback="icon.ico")
+    splash_icon_path = resolve_icon_file(resource_dir, "icon.ico", fallback="taskbar.ico")
+    if taskbar_icon_path.exists():
+        app.setWindowIcon(QIcon(str(taskbar_icon_path)))
+
+    splash = build_splash_screen(splash_icon_path)
+    splash.show()
+    app.processEvents()
+    splash_started = time.monotonic()
+
+    window = RamReviveMainWindow(base_dir=writable_dir, resource_dir=resource_dir)
+    splash.showMessage(
+        "Loading live metrics...\n",
+        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
+        QColor("#00A8FF"),
+    )
+    app.processEvents()
+
+    # Keep splash briefly visible (~650 ms total) so launch feels deliberate without delay
+    while (time.monotonic() - splash_started) < 0.65:
+        time.sleep(0.025)
+        app.processEvents()
+
     window.show()
+    splash.finish(window)
     return app.exec()
 
 

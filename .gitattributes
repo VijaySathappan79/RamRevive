@@ -4,3 +4,4 @@
 *.json text eol=lf
 *.txt text eol=lf
 *.ico binary
+*.exe binary

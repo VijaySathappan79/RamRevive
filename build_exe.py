@@ -10,6 +10,23 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 
+EXCLUDED_MODULES: tuple[str, ...] = (
+    "matplotlib",
+    "pyqtgraph",
+    "numpy",
+    "scipy",
+    "pandas",
+    "tkinter",
+    "PyQt5",
+    "PyQt6",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtQuick",
+    "PySide6.QtQml",
+    "PySide6.QtMultimedia",
+    "PySide6.Qt3DCore",
+)
+
 
 def resolve_python_executable() -> Path:
     """Prefer the project's .venv Python interpreter when present."""
@@ -17,6 +34,14 @@ def resolve_python_executable() -> Path:
     if venv_python.exists():
         return venv_python
     return Path(sys.executable)
+
+
+def resolve_exe_icon_path() -> Path:
+    """Prefer taskbar.ico for the Windows executable/taskbar icon, falling back to icon.ico."""
+    taskbar_icon = ROOT_DIR / "assets" / "taskbar.ico"
+    if taskbar_icon.exists():
+        return taskbar_icon
+    return ROOT_DIR / "assets" / "icon.ico"
 
 
 def build_pyinstaller_command(python_exe: Path, mode: str = "onefile", clean: bool = True) -> list[str]:
@@ -38,7 +63,9 @@ def build_pyinstaller_command(python_exe: Path, mode: str = "onefile", clean: bo
         "--add-data",
         f"{ROOT_DIR / 'assets'};assets",
     ]
-    icon_path = ROOT_DIR / "assets" / "icon.ico"
+    for mod in EXCLUDED_MODULES:
+        cmd.extend(["--exclude-module", mod])
+    icon_path = resolve_exe_icon_path()
     if icon_path.exists():
         cmd.extend(["--icon", str(icon_path)])
     if clean:
@@ -68,7 +95,12 @@ def check_pyinstaller_available(python_exe: Path) -> bool:
     return res.returncode == 0
 
 
-def build_executable(mode: str = "onefile", clean: bool = True) -> Path:
+def build_executable(
+    mode: str = "onefile",
+    clean: bool = True,
+    copy_to_root: bool = True,
+    cleanup_temp: bool = True,
+) -> Path:
     """Execute PyInstaller and return the resulting RamRevive.exe path."""
     python_exe = resolve_python_executable()
     if not check_pyinstaller_available(python_exe):
@@ -94,9 +126,17 @@ def build_executable(mode: str = "onefile", clean: bool = True) -> Path:
     if not exe_path.exists():
         raise FileNotFoundError(f"Expected executable not found at {exe_path}")
 
-    size_mb = exe_path.stat().st_size / (1024 * 1024)
-    print(f"Build succeeded: {exe_path} ({size_mb:.2f} MB)")
-    return exe_path
+    final_path = exe_path
+    if mode == "onefile" and copy_to_root:
+        root_exe = ROOT_DIR / "RamRevive.exe"
+        shutil.copy2(exe_path, root_exe)
+        final_path = root_exe
+        if cleanup_temp:
+            clean_build_artifacts()
+
+    size_mb = final_path.stat().st_size / (1024 * 1024)
+    print(f"Build succeeded: {final_path} ({size_mb:.2f} MB)")
+    return final_path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -112,10 +152,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Skip cleaning previous build/dist folders before building",
     )
+    parser.add_argument(
+        "--no-copy-root",
+        action="store_true",
+        help="Leave onefile RamRevive.exe inside dist\\ instead of copying to project root",
+    )
+    parser.add_argument(
+        "--keep-temp",
+        action="store_true",
+        help="Keep intermediate PyInstaller build/, dist/, and RamRevive.spec files",
+    )
     args = parser.parse_args(argv)
 
     try:
-        build_executable(mode=args.mode, clean=not args.no_clean)
+        build_executable(
+            mode=args.mode,
+            clean=not args.no_clean,
+            copy_to_root=not args.no_copy_root,
+            cleanup_temp=not args.keep_temp,
+        )
         return 0
     except Exception as exc:
         print(f"Build failed: {exc}", file=sys.stderr)

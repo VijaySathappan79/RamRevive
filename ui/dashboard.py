@@ -180,10 +180,19 @@ class RamReviveMainWindow(QMainWindow):
         ("Settings", "Theme, alerts, and safety"),
     ]
 
-    def __init__(self, base_dir: Path) -> None:
+    def __init__(self, base_dir: Path, resource_dir: Path | None = None) -> None:
         super().__init__()
         self.base_dir = base_dir
-        self.config_manager = ConfigManager(base_dir / "config.json")
+        self.resource_dir = resource_dir or base_dir
+        cfg_dest = base_dir / "config.json"
+        cfg_src = self.resource_dir / "config.json"
+        if not cfg_dest.exists() and cfg_src.exists() and cfg_src != cfg_dest:
+            try:
+                cfg_dest.parent.mkdir(parents=True, exist_ok=True)
+                cfg_dest.write_bytes(cfg_src.read_bytes())
+            except OSError:
+                pass
+        self.config_manager = ConfigManager(cfg_dest)
         self.db = DatabaseManager(base_dir / "data" / "ramrevive.db")
         self.sys_info = SystemInfoProvider()
         self.icon_cache = IconCache(max_icons=96)
@@ -222,12 +231,14 @@ class RamReviveMainWindow(QMainWindow):
         self.resize(1366, 820)
         self.setMinimumSize(1024, 660)
 
-        self.icon_path = base_dir / "assets" / "icon.ico"
-        if self.icon_path.exists():
-            self.setWindowIcon(QIcon(str(self.icon_path)))
+        self.icon_path = self.resource_dir / "assets" / "icon.ico"
+        taskbar_candidate = self.resource_dir / "assets" / "taskbar.ico"
+        self.taskbar_icon_path = taskbar_candidate if taskbar_candidate.exists() else self.icon_path
+        if self.taskbar_icon_path.exists():
+            self.setWindowIcon(QIcon(str(self.taskbar_icon_path)))
 
         self._build_ui()
-        self._setup_tray(self.icon_path)
+        self._setup_tray(self.taskbar_icon_path)
         self._apply_theme(
             cfg.get("theme", "dark"),
             accent_override=cfg.get("accent_color", "#00A8FF"),
