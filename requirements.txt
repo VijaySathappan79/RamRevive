@@ -1,0 +1,7 @@
+PySide6
+psutil
+pyqtgraph
+matplotlib
+pywin32
+pytest
+pytest-cov

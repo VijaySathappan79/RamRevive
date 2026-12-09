@@ -1,0 +1,1 @@
+# Keeps the data directory tracked in Git while ignoring runtime SQLite databases and logs.

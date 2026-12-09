@@ -1,0 +1,35 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# PyInstaller Packaging Artifacts
+build/
+dist/
+*.spec
+
+# Runtime Data & Logs
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.log
+data/*.log.*
+
+# IDE / Editor & OS Files
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini

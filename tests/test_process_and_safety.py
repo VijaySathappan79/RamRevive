@@ -1,0 +1,91 @@
+"""Tests for SafetyEngine edge cases and ProcessManager error/edge handling."""
+
+from __future__ import annotations
+
+import os
+from unittest.mock import MagicMock, patch
+
+import psutil
+
+from core.process_manager import ProcessManager
+from core.safety import SafetyEngine
+
+
+def test_safety_engine_protects_all_critical_and_security_categories() -> None:
+    se = SafetyEngine(["custom_protected.exe"])
+
+    assert se.is_core_protected(0, "System Idle Process")
+    assert se.is_core_protected(4, "System")
+    assert se.is_core_protected(os.getpid(), "python.exe")
+    assert se.is_core_protected(100, "custom_protected.exe")
+    assert se.is_core_protected(200, "any.exe", exe_path=r"C:\Windows\System32\lsass.exe")
+    assert se.is_security_process("unknown.exe", publisher="CrowdStrike, Inc.")
+    assert se.is_security_process("agent.exe", exe_path=r"C:\ProgramData\Microsoft\Windows Defender\agent.exe")
+
+    self_a = se.assess(os.getpid(), "python.exe", "User Application")
+    assert self_a.is_protected and not self_a.safe_for_close
+
+    sys_a = se.assess(4, "System", "Windows System")
+    assert sys_a.is_protected and not sys_a.safe_for_trim
+
+    svc_a = se.assess(900, "svchost.exe", "Windows Service", is_service=True)
+    assert svc_a.is_protected and not svc_a.safe_for_bulk_close
+
+    os_a = se.assess(901, "dwm.exe", "Windows System")
+    assert os_a.is_protected and not os_a.safe_for_close
+
+    bg_a = se.assess(902, "trayhelper.exe", "Background User Application")
+    assert not bg_a.is_protected and bg_a.safe_for_trim and bg_a.safe_for_bulk_close
+
+
+def test_process_manager_handles_access_denied_and_no_such_process() -> None:
+    pm = ProcessManager()
+
+    # Fake process raising AccessDenied on memory_full_info & exe, falling back to memory_info
+    p_denied = MagicMock()
+    p_denied.info = {"pid": 8888, "ppid": 100, "name": "restricted.exe", "status": "running", "create_time": 123.0}
+    p_denied.cpu_percent.return_value = 4.0
+    p_denied.memory_full_info.side_effect = psutil.AccessDenied(8888)
+    p_denied.memory_info.return_value = MagicMock(rss=100 * 1024 * 1024, private=50 * 1024 * 1024)
+    p_denied.exe.side_effect = psutil.AccessDenied(8888)
+    p_denied.num_threads.side_effect = psutil.AccessDenied(8888)
+    p_denied.num_handles.side_effect = psutil.AccessDenied(8888)
+
+    p_gone = MagicMock()
+    p_gone.info = {"pid": 8889, "ppid": 100, "name": "gone.exe", "status": "running", "create_time": 124.0}
+    p_gone.memory_full_info.side_effect = psutil.NoSuchProcess(8889)
+
+    with (
+        patch("core.process_manager.psutil.process_iter", return_value=[p_denied, p_gone]),
+        patch("core.process_manager.get_service_pid_map", return_value={}),
+        patch("core.process_manager.get_windowed_pids", return_value=set()),
+    ):
+        res = pm.get_process_list(include_full_details=True)
+        assert res["total_count"] == 1
+        item = res["processes"][0]
+        assert item["pid"] == 8888
+        assert item["access_denied"] is True
+        assert item["classification"] == "Unknown"
+        assert item["safe_for_bulk_close"] is False
+
+
+def test_graceful_close_application_handles_remaining_pid_and_pid_reuse() -> None:
+    pm = ProcessManager()
+    # Non-existent PID should report already exited cleanly
+    res_gone = pm.graceful_close_application([999998], create_times={999998: 1.0})
+    assert res_gone["success"] is True
+
+    # Force close with mocked AccessDenied and PID reuse
+    mock_proc = MagicMock()
+    mock_proc.name.return_value = "app.exe"
+    mock_proc.exe.return_value = r"C:\Apps\app.exe"
+    mock_proc.create_time.return_value = 9999.0
+    with patch("core.process_manager.psutil.Process", return_value=mock_proc):
+        res_reuse = pm.force_close_application([7777], create_times={7777: 100.0})
+        assert res_reuse["success"] is False
+        assert "mismatch" in res_reuse["details"].lower()
+
+        mock_proc.kill.side_effect = psutil.AccessDenied(7777)
+        res_denied = pm.force_close_application([7777], create_times={7777: 9999.0})
+        assert res_denied["success"] is False
+        assert "access denied" in res_denied["details"].lower()

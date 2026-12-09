@@ -1,0 +1,706 @@
+"""Windows-specific APIs, performance counters, and safe shell wrappers."""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes as wintypes
+import json
+import logging
+import os
+import shlex
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("ramrevive.windows_api")
+
+IS_WINDOWS = sys.platform == "win32"
+
+PROCESS_QUERY_INFORMATION = 0x0400
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+PROCESS_SET_QUOTA = 0x0100
+PROCESS_TERMINATE = 0x0001
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("sullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+class PERFORMANCE_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", wintypes.DWORD),
+        ("ProcessCount", wintypes.DWORD),
+        ("ThreadCount", wintypes.DWORD),
+    ]
+
+
+class FILETIME(ctypes.Structure):
+    _fields_ = [
+        ("dwLowDateTime", wintypes.DWORD),
+        ("dwHighDateTime", wintypes.DWORD),
+    ]
+
+
+@dataclass(frozen=True)
+class WindowsMemoryMetrics:
+    """Native Windows memory and commit metrics in bytes."""
+
+    physical_total: int
+    physical_available: int
+    physical_used: int
+    memory_load_percent: float
+    system_cache: int
+    commit_total: int
+    commit_limit: int
+    commit_peak: int
+    commit_percent: float
+    kernel_total: int
+    kernel_paged: int
+    kernel_nonpaged: int
+    page_size: int
+    handle_count: int
+    process_count: int
+    thread_count: int
+
+
+# Fixed, application-authored PowerShell queries (never constructed from user input).
+_PS_QUERIES = {
+    "pagefile_status": (
+        "$ErrorActionPreference = 'Stop'; "
+        "$cs = Get-CimInstance -ClassName Win32_ComputerSystem | "
+        "Select-Object AutomaticManagedPagefile; "
+        "$usage = @(Get-CimInstance -ClassName Win32_PageFileUsage | "
+        "Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage,TempPageFile); "
+        "$settings = @(Get-CimInstance -ClassName Win32_PageFileSetting | "
+        "Select-Object Name,InitialSize,MaximumSize); "
+        "@{AutomaticManagedPagefile=$cs.AutomaticManagedPagefile;Usage=$usage;Settings=$settings} | "
+        "ConvertTo-Json -Depth 4 -Compress"
+    ),
+    "physical_memory": (
+        "$ErrorActionPreference = 'Stop'; "
+        "@(Get-CimInstance -ClassName Win32_PhysicalMemory | "
+        "Select-Object Manufacturer,Capacity,Speed,ConfiguredClockSpeed,DeviceLocator,PartNumber) | "
+        "ConvertTo-Json -Depth 3 -Compress"
+    ),
+    "os_cpu_info": (
+        "$ErrorActionPreference = 'Stop'; "
+        "$os = Get-CimInstance -ClassName Win32_OperatingSystem | "
+        "Select-Object Caption,Version,BuildNumber,OSArchitecture,TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime; "
+        "$cpu = @(Get-CimInstance -ClassName Win32_Processor | "
+        "Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed); "
+        "@{OS=$os;CPU=$cpu} | ConvertTo-Json -Depth 4 -Compress"
+    ),
+    "check_health": "DISM /Online /Cleanup-Image /CheckHealth",
+}
+
+
+def is_admin() -> bool:
+    """Return True if the current process has Administrator privileges."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def get_windows_memory_metrics() -> WindowsMemoryMetrics | None:
+    """Collect physical, cached, kernel, and commit metrics from Win32 APIs."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+
+        mem_status = MEMORYSTATUSEX()
+        mem_status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if not kernel32.GlobalMemoryStatusEx(ctypes.byref(mem_status)):
+            err = ctypes.get_last_error()
+            logger.warning("GlobalMemoryStatusEx failed with error %s", err)
+            return None
+
+        perf = PERFORMANCE_INFORMATION()
+        perf.cb = ctypes.sizeof(PERFORMANCE_INFORMATION)
+        if not psapi.GetPerformanceInfo(ctypes.byref(perf), perf.cb):
+            err = ctypes.get_last_error()
+            logger.warning("GetPerformanceInfo failed with error %s", err)
+            return None
+
+        page_size = int(perf.PageSize) or 4096
+        phys_total = int(mem_status.ullTotalPhys)
+        phys_avail = int(mem_status.ullAvailPhys)
+        phys_used = max(0, phys_total - phys_avail)
+        commit_total = int(perf.CommitTotal) * page_size
+        commit_limit = int(perf.CommitLimit) * page_size
+        commit_peak = int(perf.CommitPeak) * page_size
+        commit_pct = (commit_total / commit_limit * 100.0) if commit_limit > 0 else 0.0
+
+        return WindowsMemoryMetrics(
+            physical_total=phys_total,
+            physical_available=phys_avail,
+            physical_used=phys_used,
+            memory_load_percent=(phys_used / phys_total * 100.0) if phys_total > 0 else 0.0,
+            system_cache=int(perf.SystemCache) * page_size,
+            commit_total=commit_total,
+            commit_limit=commit_limit,
+            commit_peak=commit_peak,
+            commit_percent=round(commit_pct, 2),
+            kernel_total=int(perf.KernelTotal) * page_size,
+            kernel_paged=int(perf.KernelPaged) * page_size,
+            kernel_nonpaged=int(perf.KernelNonpaged) * page_size,
+            page_size=page_size,
+            handle_count=int(perf.HandleCount),
+            process_count=int(perf.ProcessCount),
+            thread_count=int(perf.ThreadCount),
+        )
+    except Exception as exc:
+        logger.exception("Failed reading native Windows memory metrics: %s", exc)
+        return None
+
+
+def _filetime_to_int(ft: FILETIME) -> int:
+    return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+
+
+def empty_working_set(pid: int, expected_create_time: float | None = None) -> tuple[bool, str]:
+    """
+    Request working-set trimming for a specific PID via Win32 EmptyWorkingSet.
+
+    If expected_create_time is provided, verifies the process creation timestamp
+    matches (within tolerance) before trimming to guard against PID reuse.
+    """
+    if not IS_WINDOWS:
+        return False, "EmptyWorkingSet is only supported on Windows"
+    if pid <= 4:
+        return False, "Refusing to trim protected system PID"
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+
+    handle = kernel32.OpenProcess(
+        PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA, False, int(pid)
+    )
+    if not handle:
+        err = ctypes.get_last_error()
+        if err == 5:
+            return False, "Access denied (elevated privileges required for this process)"
+        if err == 87:
+            return False, "Process no longer exists"
+        return False, f"OpenProcess failed (Win32 error {err})"
+
+    try:
+        if expected_create_time is not None:
+            import psutil
+
+            try:
+                proc = psutil.Process(pid)
+                actual_create = proc.create_time()
+                if abs(actual_create - expected_create_time) > 1.0:
+                    return False, "Process creation time mismatch (PID reused)"
+            except psutil.NoSuchProcess:
+                return False, "Process exited before trimming"
+            except psutil.AccessDenied:
+                pass
+
+        result = psapi.EmptyWorkingSet(handle)
+        if not result:
+            err = ctypes.get_last_error()
+            return False, f"EmptyWorkingSet failed (Win32 error {err})"
+        return True, "Working-set trim requested successfully"
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def run_powershell(command: str, timeout: int = 15) -> dict[str, Any]:
+    """Execute a fixed, application-authored PowerShell command safely."""
+    if not IS_WINDOWS:
+        return {"success": False, "error": "PowerShell is only supported on Windows", "output": ""}
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                command,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            creationflags=creation_flags,
+        )
+        if result.returncode != 0:
+            err = result.stderr.strip() or f"Exited with code {result.returncode}"
+            return {"success": False, "error": err, "output": result.stdout.strip()}
+        return {"success": True, "output": result.stdout.strip(), "error": ""}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Command timed out", "output": ""}
+    except OSError as exc:
+        return {"success": False, "error": str(exc), "output": ""}
+
+
+def run_powershell_json(query_key: str, timeout: int = 15) -> dict[str, Any]:
+    """Run one of the predefined JSON PowerShell queries by key."""
+    cmd = _PS_QUERIES.get(query_key)
+    if not cmd:
+        return {"success": False, "error": f"Unknown query key: {query_key}", "data": None}
+    res = run_powershell(cmd, timeout=timeout)
+    if not res["success"]:
+        return {"success": False, "error": res["error"], "data": None}
+    output = res["output"]
+    if not output:
+        return {"success": True, "error": "", "data": {}}
+    try:
+        return {"success": True, "error": "", "data": json.loads(output)}
+    except json.JSONDecodeError as exc:
+        logger.warning("Failed to parse PowerShell JSON for %s: %s", query_key, exc)
+        return {"success": False, "error": f"JSON parse error: {exc}", "data": None}
+
+
+def get_pagefile_cim_status() -> dict[str, Any]:
+    """Query Windows page-file usage, settings, and automatic management flag."""
+    res = run_powershell_json("pagefile_status", timeout=15)
+    if not res["success"] or not isinstance(res["data"], dict):
+        return {
+            "success": False,
+            "error": res.get("error", "Unable to query page-file status"),
+            "automatic_managed": None,
+            "usage": [],
+            "settings": [],
+        }
+    data = res["data"]
+    usage = data.get("Usage") or []
+    settings = data.get("Settings") or []
+    if isinstance(usage, dict):
+        usage = [usage]
+    if isinstance(settings, dict):
+        settings = [settings]
+    return {
+        "success": True,
+        "error": "",
+        "automatic_managed": data.get("AutomaticManagedPagefile"),
+        "usage": usage,
+        "settings": settings,
+    }
+
+
+def open_windows_tool(tool_key: str) -> tuple[bool, str]:
+    """
+    Launch a specific built-in Windows diagnostic or settings tool.
+    Only whitelisted tools are permitted.
+    """
+    if not IS_WINDOWS:
+        return False, "Windows tools are only available on Windows"
+
+    allowed_tools: dict[str, list[str]] = {
+        "taskmgr": ["taskmgr.exe"],
+        "resmon": ["resmon.exe"],
+        "virtual_memory": ["SystemPropertiesPerformance.exe"],
+        "startup_apps": ["cmd.exe", "/c", "start", "", "ms-settings:startupapps"],
+        "storage_sense": ["cmd.exe", "/c", "start", "", "ms-settings:storagesense"],
+    }
+    cmd = allowed_tools.get(tool_key)
+    if not cmd:
+        return False, f"Unsupported tool key: {tool_key}"
+    try:
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(cmd, creationflags=creation_flags)
+        return True, f"Launched {tool_key}"
+    except OSError as exc:
+        return False, f"Failed to launch {tool_key}: {exc}"
+
+
+def run_dism_check_health() -> dict[str, Any]:
+    """Run read-only DISM component health check (requires Administrator rights)."""
+    if not IS_WINDOWS:
+        return {"success": False, "error": "Windows only", "output": ""}
+    if not is_admin():
+        return {
+            "success": False,
+            "error": "Administrator privileges are required to run DISM /CheckHealth.",
+            "output": "",
+        }
+    return run_powershell(_PS_QUERIES["check_health"], timeout=60)
+
+
+def set_startup_launch(enabled: bool, app_name: str = "RamRevive") -> tuple[bool, str]:
+    """Configure per-user Windows Run registry entry for startup launch."""
+    if not IS_WINDOWS:
+        return False, "Startup registration is only supported on Windows"
+    try:
+        import winreg
+
+        run_key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, run_key_path, 0, winreg.KEY_SET_VALUE
+        ) as key:
+            if enabled:
+                exe_path = sys.executable
+                script_path = os.path.abspath(sys.argv[0])
+                if getattr(sys, "frozen", False):
+                    cmd = f'"{exe_path}"'
+                else:
+                    pythonw = exe_path.replace("python.exe", "pythonw.exe")
+                    runner = pythonw if os.path.exists(pythonw) else exe_path
+                    cmd = f'"{runner}" "{script_path}"'
+                winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, cmd)
+                return True, "Startup launch enabled"
+            else:
+                try:
+                    winreg.DeleteValue(key, app_name)
+                except FileNotFoundError:
+                    pass
+                return True, "Startup launch disabled"
+    except OSError as exc:
+        return False, f"Could not update startup registry entry: {exc}"
+
+
+_EXE_METADATA_CACHE: dict[str, dict[str, str]] = {}
+_EXE_METADATA_LOCK = threading.Lock()
+
+
+def get_exe_metadata(exe_path: str) -> dict[str, str]:
+    """
+    Extract ProductName, FileDescription, and CompanyName (Publisher) from a Windows PE binary.
+    Cached by lowercased executable path.
+    """
+    empty = {"product_name": "", "file_description": "", "publisher": ""}
+    if not IS_WINDOWS or not exe_path:
+        return empty
+    key = exe_path.strip().lower()
+    with _EXE_METADATA_LOCK:
+        cached = _EXE_METADATA_CACHE.get(key)
+        if cached is not None:
+            return cached
+
+    result = dict(empty)
+    if os.path.exists(exe_path):
+        try:
+            import win32api
+
+            langs = win32api.GetFileVersionInfo(exe_path, r"\VarFileInfo\Translation")
+            if langs:
+                lang, codepage = langs[0]
+                prefix = f"\\StringFileInfo\\{lang:04X}{codepage:04X}\\"
+                for src_field, dst_field in (
+                    ("ProductName", "product_name"),
+                    ("FileDescription", "file_description"),
+                    ("CompanyName", "publisher"),
+                ):
+                    try:
+                        val = win32api.GetFileVersionInfo(exe_path, prefix + src_field)
+                        if val:
+                            result[dst_field] = str(val).strip()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    with _EXE_METADATA_LOCK:
+        if len(_EXE_METADATA_CACHE) > 2000:
+            _EXE_METADATA_CACHE.clear()
+        _EXE_METADATA_CACHE[key] = result
+    return result
+
+
+def get_service_pid_map() -> dict[int, list[str]]:
+    """Return mapping of PID -> list of running Windows service names."""
+    mapping: dict[int, list[str]] = {}
+    if not IS_WINDOWS:
+        return mapping
+    try:
+        import psutil
+
+        for svc in psutil.win_service_iter():
+            try:
+                info = svc.as_dict()
+                pid = info.get("pid")
+                if pid and int(pid) > 0:
+                    mapping.setdefault(int(pid), []).append(str(info.get("name") or ""))
+            except Exception:
+                continue
+    except Exception as exc:
+        logger.debug("Service enumeration failed: %s", exc)
+    return mapping
+
+
+def get_windowed_pids() -> set[int]:
+    """Return PIDs that currently own at least one visible titled top-level window."""
+    pids: set[int] = set()
+    if not IS_WINDOWS:
+        return pids
+    try:
+        user32 = ctypes.windll.user32
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _cb(hwnd: int, _lparam: int) -> bool:
+            if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
+                pid = ctypes.c_ulong()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value > 0:
+                    pids.add(int(pid.value))
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    except Exception as exc:
+        logger.debug("EnumWindows failed: %s", exc)
+    return pids
+
+
+def extract_exe_from_command(command: str) -> str:
+    """Parse an executable path out of a Windows startup command string."""
+    cmd = (command or "").strip()
+    if not cmd:
+        return ""
+    if cmd.startswith('"'):
+        end = cmd.find('"', 1)
+        if end > 1:
+            return os.path.expandvars(cmd[1:end])
+    try:
+        parts = shlex.split(cmd, posix=False)
+        if parts:
+            return os.path.expandvars(parts[0].strip('"'))
+    except ValueError:
+        pass
+    # Fallback: match up to .exe
+    lower = cmd.lower()
+    idx = lower.find(".exe")
+    if idx != -1:
+        return os.path.expandvars(cmd[: idx + 4].strip('"'))
+    return ""
+
+
+def _read_startup_approved(root: Any, approved_subkey: str) -> dict[str, bool]:
+    """Return {entry_name_lower: is_enabled} from Windows StartupApproved registry key."""
+    import winreg
+
+    status: dict[str, bool] = {}
+    try:
+        with winreg.OpenKey(root, approved_subkey, 0, winreg.KEY_READ) as key:
+            idx = 0
+            while True:
+                try:
+                    name, val, _ = winreg.EnumValue(key, idx)
+                    idx += 1
+                    if isinstance(val, (bytes, bytearray)) and len(val) >= 1:
+                        # Windows StartupApproved: even first byte (e.g. 0x02, 0x06) = enabled; odd (0x03, 0x01, 0x07) = disabled
+                        status[name.lower()] = (val[0] % 2) == 0
+                except OSError:
+                    break
+    except OSError:
+        pass
+    return status
+
+
+def get_startup_entries() -> list[dict[str, Any]]:
+    """
+    Enumerate startup entries from HKCU/HKLM Run keys and Windows Startup folders.
+    """
+    if not IS_WINDOWS:
+        return []
+    import winreg
+
+    entries: list[dict[str, Any]] = []
+    reg_locations = [
+        (
+            winreg.HKEY_CURRENT_USER,
+            "HKCU",
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+        ),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            "HKLM",
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+        ),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            "HKLM (WOW64)",
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32",
+        ),
+    ]
+
+    for root, scope_label, run_key, approved_key in reg_locations:
+        approved_map = _read_startup_approved(root, approved_key)
+        try:
+            with winreg.OpenKey(root, run_key, 0, winreg.KEY_READ) as key:
+                idx = 0
+                while True:
+                    try:
+                        name, cmd_val, _ = winreg.EnumValue(key, idx)
+                        idx += 1
+                        cmd_str = str(cmd_val)
+                        exe_path = extract_exe_from_command(cmd_str)
+                        meta = get_exe_metadata(exe_path) if exe_path else {}
+                        enabled = approved_map.get(name.lower(), True)
+                        entries.append(
+                            {
+                                "name": name,
+                                "display_name": meta.get("product_name") or meta.get("file_description") or name,
+                                "publisher": meta.get("publisher") or "Unknown Publisher",
+                                "exe_path": exe_path,
+                                "command": cmd_str,
+                                "enabled": enabled,
+                                "source": scope_label,
+                                "registry_key": run_key,
+                                "approved_key": approved_key,
+                                "entry_type": "registry",
+                            }
+                        )
+                    except OSError:
+                        break
+        except OSError:
+            continue
+
+    # Startup folders
+    folder_locations = [
+        (
+            "User Startup Folder",
+            Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup",
+        ),
+        (
+            "All Users Startup Folder",
+            Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs\Startup",
+        ),
+    ]
+    for source_label, folder in folder_locations:
+        try:
+            if not folder.exists():
+                continue
+            for item in folder.iterdir():
+                if item.name.lower() == "desktop.ini" or not item.is_file():
+                    continue
+                target_exe = _resolve_shortcut_target(item) if item.suffix.lower() == ".lnk" else str(item)
+                meta = get_exe_metadata(target_exe) if target_exe else {}
+                entries.append(
+                    {
+                        "name": item.stem,
+                        "display_name": meta.get("product_name") or item.stem,
+                        "publisher": meta.get("publisher") or "Unknown Publisher",
+                        "exe_path": target_exe or str(item),
+                        "command": str(item),
+                        "enabled": True,
+                        "source": source_label,
+                        "registry_key": "",
+                        "approved_key": "",
+                        "entry_type": "folder",
+                    }
+                )
+        except OSError:
+            continue
+
+    return entries
+
+
+def _resolve_shortcut_target(lnk_path: Path) -> str:
+    """Resolve a .lnk file target using WScript.Shell COM if available."""
+    try:
+        import win32com.client  # type: ignore
+
+        shell = win32com.client.Dispatch("WScript.Shell")
+        shortcut = shell.CreateShortCut(str(lnk_path))
+        return str(shortcut.Targetpath or "")
+    except Exception:
+        return ""
+
+
+def set_startup_entry_enabled(entry: dict[str, Any], enabled: bool) -> tuple[bool, str]:
+    """
+    Safely enable or disable a Windows registry startup entry using StartupApproved\\Run.
+    Refuses to modify invalid entries or HKLM entries without administrator privileges.
+    """
+    if not IS_WINDOWS:
+        return False, "Supported on Windows only"
+    if not isinstance(entry, dict) or entry.get("entry_type") != "registry":
+        return (
+            False,
+            "Startup folder shortcuts should be managed directly in Windows Startup Settings or by moving the shortcut manually.",
+        )
+
+    import winreg
+
+    source = str(entry.get("source", ""))
+    if source == "HKCU":
+        root = winreg.HKEY_CURRENT_USER
+    elif source.startswith("HKLM"):
+        root = winreg.HKEY_LOCAL_MACHINE
+    else:
+        return False, f"Unsupported startup scope: {source or 'unknown'}"
+
+    if root == winreg.HKEY_LOCAL_MACHINE and not is_admin():
+        return False, "Administrator privileges are required to modify machine-wide (HKLM) startup entries."
+
+    approved_key = str(
+        entry.get("approved_key")
+        or r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+    )
+    entry_name = str(entry.get("name", "")).strip()
+    if not entry_name:
+        return False, "Invalid startup entry name"
+
+    # Windows 10/11 StartupApproved marker: 0x02 = enabled, 0x03 = disabled
+    marker = 0x02 if enabled else 0x03
+    state_blob = bytes([marker, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+    verb = "Enabled" if enabled else "Disabled"
+    try:
+        with winreg.CreateKeyEx(root, approved_key, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, entry_name, 0, winreg.REG_BINARY, state_blob)
+        return True, f"{verb} startup entry '{entry_name}' in {source}"
+    except OSError as exc:
+        return False, f"Failed to update startup entry '{entry_name}': {exc}"
+
+
+def disable_startup_entry(entry: dict[str, Any]) -> tuple[bool, str]:
+    """Safely disable a Windows registry startup entry using StartupApproved\\Run."""
+    return set_startup_entry_enabled(entry, enabled=False)
+
+
+def enable_startup_entry(entry: dict[str, Any]) -> tuple[bool, str]:
+    """Safely re-enable a disabled Windows registry startup entry using StartupApproved\\Run."""
+    return set_startup_entry_enabled(entry, enabled=True)
+
+
+def open_file_location(file_path: str) -> tuple[bool, str]:
+    """Open Windows Explorer highlighting the specified existing file."""
+    if not IS_WINDOWS:
+        return False, "Supported on Windows only"
+    if not file_path:
+        return False, "No executable path available for this item."
+    p = Path(file_path)
+    if not p.exists():
+        return False, f"File does not exist on disk: {file_path}"
+    try:
+        subprocess.Popen(["explorer.exe", f"/select,{str(p)}"])
+        return True, f"Opened Explorer at {p}"
+    except OSError as exc:
+        return False, f"Could not open Explorer: {exc}"
