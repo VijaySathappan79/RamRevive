@@ -6,10 +6,10 @@ import logging
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
-import pyqtgraph as pg
 from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.analyzer import MemoryAnalyzer
-from core.monitor import ConfigManager, DatabaseManager, get_memory_stats
+from core.monitor import ConfigManager, DatabaseManager, get_memory_stats, get_self_resource_usage
 from core.optimizer import OptimizationCandidate, OptimizationReport, SafeOptimizer
 from core.process_manager import CLASSIFICATIONS, ProcessManager
 from core.system_info import SystemInfoProvider
@@ -61,13 +61,14 @@ from ui.components import (
     ApplicationAnalysisDialog,
     BulkCloseConfirmationDialog,
     IconCache,
+    LightweightLineChart,
     LivePerformanceChart,
     MetricCard,
     OptimizationResultDialog,
     ProcessDetailsDialog,
     SafeOptimizationDialog,
+    SelfDiagnosticsDialog,
     UtilizationRing,
-    _StaticPlotWidget,
     create_icon_button,
     make_vector_icon,
 )
@@ -104,40 +105,42 @@ class MonitorWorker(QThread):
     def run(self) -> None:
         logger.info("MonitorWorker started.")
         last_retention_check = 0.0
-        while self._running:
-            try:
-                cfg = self.config_manager.config
-                stats = get_memory_stats()
-                self.stats_ready.emit(stats)
+        pending_batch: list[dict[str, Any]] = []
+        try:
+            while self._running:
+                try:
+                    cfg = self.config_manager.config
+                    stats = get_memory_stats()
+                    stats["_self"] = get_self_resource_usage()
+                    self.stats_ready.emit(stats)
 
-                self._history_counter += 1
-                if cfg.get("enable_history", True) and self._history_counter % 5 == 0:
-                    self.db.record_memory_sample(stats)
-                    if self._history_counter % 15 == 0:
-                        proc_res = self.process_manager.get_process_list(
-                            include_full_details=True, fast_memory=True
+                    if cfg.get("enable_history", True):
+                        pending_batch.append(stats)
+                        if len(pending_batch) >= 5:
+                            self.db.record_memory_batch(pending_batch)
+                            pending_batch.clear()
+
+                    now = time.monotonic()
+                    if now - last_retention_check > 3600:
+                        self.db.enforce_retention(
+                            memory_days=int(cfg.get("history_retention_days", 90)),
+                            process_days=int(cfg.get("process_history_retention_days", 30)),
                         )
-                        top_procs = proc_res["processes"][:25]
-                        self.analyzer.record_observation(stats, proc_res["processes"])
-                        self.db.record_process_samples(top_procs, stats["timestamp"])
+                        last_retention_check = now
 
-                now = time.monotonic()
-                if now - last_retention_check > 3600:
-                    self.db.enforce_retention(
-                        memory_days=int(cfg.get("history_retention_days", 90)),
-                        process_days=int(cfg.get("process_history_retention_days", 30)),
-                    )
-                    last_retention_check = now
-
-                interval = max(1, int(cfg.get("refresh_interval", 2)))
-                for _ in range(interval * 10):
-                    if not self._running:
-                        break
-                    self.msleep(100)
-            except Exception as exc:
-                logger.exception("MonitorWorker error: %s", exc)
-                self.error_occurred.emit(str(exc))
-                self.msleep(1000)
+                    interval = max(1, int(cfg.get("refresh_interval", 2)))
+                    for _ in range(interval * 10):
+                        if not self._running:
+                            break
+                        self.msleep(100)
+                except Exception as exc:
+                    logger.exception("MonitorWorker error: %s", exc)
+                    self.error_occurred.emit(str(exc))
+                    self.msleep(1000)
+        finally:
+            if pending_batch and self.config_manager.config.get("enable_history", True):
+                self.db.record_memory_batch(pending_batch)
+                pending_batch.clear()
         logger.info("MonitorWorker stopped.")
 
 
@@ -183,7 +186,7 @@ class RamReviveMainWindow(QMainWindow):
         self.config_manager = ConfigManager(base_dir / "config.json")
         self.db = DatabaseManager(base_dir / "data" / "ramrevive.db")
         self.sys_info = SystemInfoProvider()
-        self.icon_cache = IconCache()
+        self.icon_cache = IconCache(max_icons=96)
 
         cfg = self.config_manager.config
         self.process_manager = ProcessManager(cfg.get("protected_processes", []))
@@ -199,9 +202,13 @@ class RamReviveMainWindow(QMainWindow):
         self._process_refresh_running = False
         self._sidebar_collapsed = False
         self._latest_stats: dict[str, Any] | None = None
+        self._latest_self_stats: dict[str, Any] | None = None
+        self._self_ws_history: deque[float] = deque(maxlen=30)
         self._latest_processes: list[dict[str, Any]] = []
         self._grouped_apps: list[dict[str, Any]] = []
         self._startup_entries: list[dict[str, Any]] = []
+        self._latest_vm_info: dict[str, Any] | None = None
+        self._latest_analysis: dict[str, Any] | None = None
         self._selected_app_keys: set[str] = set()
         self._selected_bg_keys: set[str] = set()
         self._last_alert_time: float = 0.0
@@ -209,6 +216,7 @@ class RamReviveMainWindow(QMainWindow):
         self._really_quit = False
         self._themed_buttons: list[tuple[QPushButton, str, str]] = []
         self._nav_icon_names: list[str] = []
+        self._page_built: list[bool] = [True] + [False] * 8
 
         self.setWindowTitle("RamRevive — Smarter Memory. Faster Performance.")
         self.resize(1366, 820)
@@ -228,9 +236,6 @@ class RamReviveMainWindow(QMainWindow):
 
         self._run_async(get_memory_stats, self._on_stats_received, silent_errors=True)
         self._refresh_processes_async()
-        self._refresh_virtual_memory_async()
-        self._refresh_startup_async()
-        self._refresh_history_views()
 
         if cfg.get("auto_monitoring", True):
             self.start_monitoring()
@@ -374,17 +379,22 @@ class RamReviveMainWindow(QMainWindow):
 
         right_layout.addWidget(topbar)
 
-        # Pages (0..8 matching sidebar order)
+        # Pages: Page 0 built immediately; Pages 1..8 lazy-loaded on first visit
         self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_dashboard_page())        # 0
-        self.pages.addWidget(self._build_applications_page())     # 1
-        self.pages.addWidget(self._build_background_apps_page())  # 2
-        self.pages.addWidget(self._build_processes_page())        # 3
-        self.pages.addWidget(self._build_analysis_page())         # 4
-        self.pages.addWidget(self._build_startup_page())          # 5
-        self.pages.addWidget(self._build_virtual_ram_page())      # 6
-        self.pages.addWidget(self._build_history_page())          # 7
-        self.pages.addWidget(self._build_settings_page())         # 8
+        self._page_builders = [
+            self._build_dashboard_page,        # 0
+            self._build_applications_page,     # 1
+            self._build_background_apps_page,  # 2
+            self._build_processes_page,        # 3
+            self._build_analysis_page,         # 4
+            self._build_startup_page,          # 5
+            self._build_virtual_ram_page,      # 6
+            self._build_history_page,          # 7
+            self._build_settings_page,         # 8
+        ]
+        self.pages.addWidget(self._build_dashboard_page())
+        for _ in range(1, 9):
+            self.pages.addWidget(QWidget())
         right_layout.addWidget(self.pages, 1)
 
         main_layout.addWidget(right_container, 1)
@@ -627,13 +637,33 @@ class RamReviveMainWindow(QMainWindow):
         hw_card.setMaximumWidth(320)
         hw_layout = QVBoxLayout(hw_card)
         hw_layout.setContentsMargins(14, 12, 14, 12)
+        hw_hdr = QHBoxLayout()
         hw_title = QLabel("SYSTEM")
         hw_title.setObjectName("CardTitle")
+        self.self_diag_btn = create_icon_button(
+            "analysis", "RamRevive Self-Diagnostics", color=p_init["text_secondary"], icon_size=15
+        )
+        self._themed_buttons.append((self.self_diag_btn, "analysis", "text_secondary"))
+        self.self_diag_btn.clicked.connect(self._show_self_diagnostics)
+        hw_hdr.addWidget(hw_title)
+        hw_hdr.addStretch(1)
+        hw_hdr.addWidget(self.self_diag_btn)
+
         self.hw_label = QLabel("Loading...")
         self.hw_label.setObjectName("MutedText")
         self.hw_label.setWordWrap(True)
-        hw_layout.addWidget(hw_title)
+
+        self_title = QLabel("RAMREVIVE SELF-USAGE")
+        self_title.setObjectName("CardTitle")
+        self.self_usage_label = QLabel("RAM: -- MB  •  CPU: --%")
+        self.self_usage_label.setObjectName("MutedText")
+        self.self_usage_label.setWordWrap(True)
+
+        hw_layout.addLayout(hw_hdr)
         hw_layout.addWidget(self.hw_label)
+        hw_layout.addSpacing(8)
+        hw_layout.addWidget(self_title)
+        hw_layout.addWidget(self.self_usage_label)
         hw_layout.addStretch(1)
 
         bottom_row.addWidget(top_card, 1)
@@ -716,6 +746,7 @@ class RamReviveMainWindow(QMainWindow):
 
         self.app_tabs = QTabWidget()
         self.app_tabs.setUsesScrollButtons(False)
+        self.app_tabs.currentChanged.connect(lambda _i: self._render_applications_list())
 
         self.app_cards_container = QWidget()
         self.app_cards_container.setObjectName("ScrollContent")
@@ -845,6 +876,7 @@ class RamReviveMainWindow(QMainWindow):
 
         self.bg_tabs = QTabWidget()
         self.bg_tabs.setUsesScrollButtons(False)
+        self.bg_tabs.currentChanged.connect(lambda _i: self._render_background_views())
 
         self.bg_cards_container = QWidget()
         self.bg_cards_container.setObjectName("ScrollContent")
@@ -1225,17 +1257,12 @@ class RamReviveMainWindow(QMainWindow):
         self.hist_empty_lbl.setVisible(False)
         layout.addWidget(self.hist_empty_lbl)
 
-        self.hist_plot = _StaticPlotWidget()
+        self.hist_plot = LightweightLineChart(
+            max_points=500,
+            theme=self.config_manager.config.get("theme", "dark"),
+            series_specs=[("ram", "#00A8FF", False), ("cpu", "#10B981", False)],
+        )
         self.hist_plot.setMinimumHeight(175)
-        self.hist_plot.setYRange(0, 100, padding=0.05)
-        self.hist_plot.setMouseEnabled(x=False, y=False)
-        self.hist_plot.hideButtons()
-        self.hist_plot.showGrid(x=True, y=True, alpha=0.22)
-        self.hist_plot.setLabel("left", "%")
-        self.hist_plot.getAxis("left").setWidth(38)
-        self.hist_plot.getAxis("bottom").setStyle(showValues=False)
-        self.hist_ram_curve = self.hist_plot.plot(pen=pg.mkPen("#00A8FF", width=2.2))
-        self.hist_cpu_curve = self.hist_plot.plot(pen=pg.mkPen("#10B981", width=1.8))
         layout.addWidget(self.hist_plot)
 
         tabs = QTabWidget()
@@ -1549,7 +1576,34 @@ class RamReviveMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Navigation, Theme & Topbar Actions
     # ------------------------------------------------------------------
+    def _ensure_page_built(self, index: int) -> None:
+        if 0 <= index < len(self._page_built) and not self._page_built[index]:
+            old_placeholder = self.pages.widget(index)
+            built_widget = self._page_builders[index]()
+            self.pages.removeWidget(old_placeholder)
+            self.pages.insertWidget(index, built_widget)
+            if old_placeholder is not None:
+                old_placeholder.deleteLater()
+            self._page_built[index] = True
+
+            # Hydrate lazily created page from cached data if already fetched
+            if index == 1 and self._latest_processes:
+                self._render_applications_list()
+            elif index == 2 and self._latest_processes:
+                self._render_background_views()
+            elif index == 3 and self._latest_processes:
+                self._filter_process_table()
+            elif index == 4 and self._latest_analysis is not None:
+                self._render_analysis_tables(self._latest_analysis)
+            elif index == 5 and self._startup_entries:
+                self._render_startup_table()
+            elif index == 6 and self._latest_vm_info is not None:
+                self._on_virtual_memory_loaded(self._latest_vm_info)
+            elif index == 7:
+                self._refresh_history_views()
+
     def _switch_page(self, index: int) -> None:
+        self._ensure_page_built(index)
         title, desc = self.PAGE_META[index]
         self.pages.setCurrentIndex(index)
         self.page_heading.setText(title)
@@ -1578,11 +1632,8 @@ class RamReviveMainWindow(QMainWindow):
         self.live_chart.apply_theme(theme)
         self.util_ring.set_theme(theme)
         p = get_palette(theme, accent_override=accent)
-        self.hist_plot.setBackground(p["chart_bg"])
-        axis_pen = pg.mkPen(p["text_secondary"])
-        for ax in ("left", "bottom"):
-            self.hist_plot.getAxis(ax).setPen(axis_pen)
-            self.hist_plot.getAxis(ax).setTextPen(axis_pen)
+        if self._page_built[7]:
+            self.hist_plot.set_theme(theme)
 
         for btn, icon_name, role in self._themed_buttons:
             px = int(btn.property("icon_px") or 16)
@@ -1601,7 +1652,8 @@ class RamReviveMainWindow(QMainWindow):
         cfg = dict(self.config_manager.config)
         cfg["theme"] = next_theme
         saved = self.config_manager.save(cfg)
-        self.set_theme_combo.setCurrentText(saved["theme"])
+        if self._page_built[8]:
+            self.set_theme_combo.setCurrentText(saved["theme"])
         self._apply_theme(
             saved["theme"],
             accent_override=saved.get("accent_color"),
@@ -1690,6 +1742,10 @@ class RamReviveMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _on_stats_received(self, stats: dict[str, Any]) -> None:
         self._latest_stats = stats
+        self_info = stats.get("_self") or get_self_resource_usage()
+        self._latest_self_stats = self_info
+        self._self_ws_history.append(float(self_info.get("ws_mb", 0.0)))
+
         gb = 1024 ** 3
         total_gb = stats["total"] / gb
         used_gb = stats["used"] / gb
@@ -1697,6 +1753,13 @@ class RamReviveMainWindow(QMainWindow):
         cached_gb = stats["cached"] / gb
         commit_used_gb = stats["commit_used"] / gb
         commit_limit_gb = stats["commit_limit"] / gb
+
+        # Always keep fixed 90-point ring buffer updated; repaint chart only when Dashboard visible
+        self.live_chart.plot._buffers["ram"].append(max(0.0, min(100.0, float(stats["percent"]))))
+        self.live_chart.plot._buffers["commit"].append(max(0.0, min(100.0, float(stats["commit_percent"]))))
+        self.live_chart.plot._buffers["cpu"].append(max(0.0, min(100.0, float(stats["cpu"]))))
+        if self.pages.currentIndex() == 0:
+            self.live_chart.plot.update()
 
         self.card_total.set_value(f"{total_gb:.1f} GB", "Installed")
         self.card_used.set_value(
@@ -1727,7 +1790,10 @@ class RamReviveMainWindow(QMainWindow):
 
         self.util_ring.set_value(stats["percent"])
         self.cache_summary_label.setText(f"Cached: {cached_gb:.1f} GB")
-        self.live_chart.add_sample(stats["percent"], stats["commit_percent"], stats["cpu"])
+        self.self_usage_label.setText(
+            f"WS: {self_info['ws_mb']:.1f} MB (USS {self_info['private_ws_mb']:.1f} MB)\n"
+            f"CPU: {self_info['cpu_pct']:.2f}%  •  {self_info['threads']} thr  •  {self_info['handles']} hnd"
+        )
 
         cfg = self.config_manager.config
         warn_t = float(cfg.get("memory_warning_threshold", 80))
@@ -1812,9 +1878,30 @@ class RamReviveMainWindow(QMainWindow):
             on_error=self._on_processes_error,
         )
 
+    def _show_self_diagnostics(self) -> None:
+        info = dict(self._latest_self_stats or get_self_resource_usage())
+        ws_vals = list(self._self_ws_history)
+        if len(ws_vals) >= 2:
+            delta = ws_vals[-1] - ws_vals[0]
+            trend = f"{delta:+.1f} MB over {len(ws_vals)} samples"
+        else:
+            trend = "Stable (collecting samples)"
+        up_sec = int(info.get("uptime_seconds", 0))
+        h, rem = divmod(up_sec, 3600)
+        m, s = divmod(rem, 60)
+        info["monitor_status"] = "Active" if (self.monitor_worker and self.monitor_worker.isRunning()) else "Paused"
+        info["db_size_kb"] = self.db.get_database_size_kb()
+        info["icon_cache_count"] = self.icon_cache.size()
+        info["icon_cache_max"] = self.icon_cache._max_icons
+        info["growth_trend"] = trend
+        info["uptime_str"] = f"{h:02d}h {m:02d}m {s:02d}s" if h else f"{m}m {s}s"
+        dlg = SelfDiagnosticsDialog(info, self)
+        dlg.exec()
+
     def _on_processes_error(self, err: str) -> None:
         self._process_refresh_running = False
-        self.proc_diag_label.setText(f"Process refresh warning: {err}")
+        if self._page_built[3]:
+            self.proc_diag_label.setText(f"Process refresh warning: {err}")
 
     def _on_processes_loaded(self, payload: dict[str, Any]) -> None:
         self._process_refresh_running = False
@@ -1829,7 +1916,6 @@ class RamReviveMainWindow(QMainWindow):
             if grouped is not None
             else self.process_manager.group_applications(self._latest_processes)
         )
-        denied = proc_res.get("access_denied_count", 0)
         total = proc_res.get("total_count", len(self._latest_processes))
 
         user_app_groups = [g for g in self._grouped_apps if g["classification"] == "User Application"]
@@ -1842,9 +1928,8 @@ class RamReviveMainWindow(QMainWindow):
             f"Apps: {len(user_app_groups)}  •  Background: {len(bg_groups)}"
         )
 
-        self.proc_diag_label.setText(
-            f"{total} processes  •  {len(self._grouped_apps)} apps"
-        )
+        if self._page_built[3]:
+            self.proc_diag_label.setText(f"{total} processes  •  {len(self._grouped_apps)} apps")
 
         top5 = self._grouped_apps[:5]
         self.dash_top_table.setRowCount(len(top5))
@@ -1855,9 +1940,12 @@ class RamReviveMainWindow(QMainWindow):
             self.dash_top_table.setItem(row, 2, QTableWidgetItem(f"{grp['ram_mb']:,.0f} MB"))
             self.dash_top_table.setItem(row, 3, QTableWidgetItem(grp["classification"]))
 
-        self._render_applications_list()
-        self._render_background_views()
-        self._filter_process_table()
+        if self._page_built[1]:
+            self._render_applications_list()
+        if self._page_built[2]:
+            self._render_background_views()
+        if self._page_built[3]:
+            self._filter_process_table()
 
     # ------------------------------------------------------------------
     # Applications Page Logic (Cards + Table with 4 Actions)
@@ -1895,83 +1983,86 @@ class RamReviveMainWindow(QMainWindow):
                 w.deleteLater()
 
     def _render_applications_list(self) -> None:
+        if not self._page_built[1]:
+            return
         apps = self._get_filtered_user_apps()
         valid_keys = {g["group_key"] for g in apps}
         self._selected_app_keys &= valid_keys
         cur_theme = self.config_manager.config.get("theme", "dark")
         p = get_palette(cur_theme)
 
-        # 1. Card View
-        self._clear_layout_widgets(self.app_cards_layout)
-        if not apps:
-            empty = QLabel("No running apps found.")
-            empty.setObjectName("MutedText")
-            self.app_cards_layout.insertWidget(0, empty)
+        active_tab = self.app_tabs.currentIndex()
+        if active_tab == 0:
+            self._clear_layout_widgets(self.app_cards_layout)
+            if not apps:
+                empty = QLabel("No running apps found.")
+                empty.setObjectName("MutedText")
+                self.app_cards_layout.insertWidget(0, empty)
+            else:
+                for idx, grp in enumerate(apps):
+                    card = AppCardWidget(
+                        grp,
+                        self.icon_cache,
+                        show_details_btn=True,
+                        checked=(grp["group_key"] in self._selected_app_keys),
+                        theme=cur_theme,
+                    )
+                    card.selection_changed.connect(self._on_app_selection_changed)
+                    card.analyse_requested.connect(self._analyse_single_app_group)
+                    card.clear_memory_requested.connect(self._clear_memory_single_app)
+                    card.close_requested.connect(self._close_single_app)
+                    card.details_requested.connect(self._inspect_app_group_details)
+                    self.app_cards_layout.insertWidget(idx, card)
         else:
-            for idx, grp in enumerate(apps):
-                card = AppCardWidget(
-                    grp,
-                    self.icon_cache,
-                    show_details_btn=True,
-                    checked=(grp["group_key"] in self._selected_app_keys),
-                    theme=cur_theme,
+            self._clear_layout_widgets(self.app_cards_layout)
+            for old_r in range(self.app_table.rowCount()):
+                old_w = self.app_table.cellWidget(old_r, 4)
+                if old_w is not None:
+                    self.app_table.removeCellWidget(old_r, 4)
+                    old_w.hide()
+                    old_w.deleteLater()
+            self.app_table.clearContents()
+            self.app_table.setRowCount(len(apps))
+            for row, grp in enumerate(apps):
+                item = QTableWidgetItem(self.icon_cache.get_icon(grp.get("exe")), grp["app_name"])
+                item.setData(Qt.ItemDataRole.UserRole, grp)
+                self.app_table.setItem(row, 0, item)
+                self.app_table.setItem(row, 1, QTableWidgetItem(f"{grp['ram_mb']:,.0f} MB"))
+                self.app_table.setItem(row, 2, QTableWidgetItem(f"{grp['cpu']:.1f}%"))
+                self.app_table.setItem(row, 3, QTableWidgetItem(str(grp["process_count"])))
+
+                actions_w = QWidget()
+                actions_w.setMinimumWidth(160)
+                act_l = QHBoxLayout(actions_w)
+                act_l.setContentsMargins(4, 2, 4, 2)
+                act_l.setSpacing(5)
+                b_ana = create_icon_button("analyse", "Analyse memory", color=p["text_primary"], icon_size=15)
+                b_ana.clicked.connect(lambda _=False, g=grp: self._analyse_single_app_group(g))
+                b_trim = create_icon_button(
+                    "trim",
+                    "Free unused memory",
+                    color=p["accent"] if grp.get("safe_for_trim") else p["text_muted"],
+                    object_name="IconPrimaryBtn" if grp.get("safe_for_trim") else "IconBtn",
+                    icon_size=15,
                 )
-                card.selection_changed.connect(self._on_app_selection_changed)
-                card.analyse_requested.connect(self._analyse_single_app_group)
-                card.clear_memory_requested.connect(self._clear_memory_single_app)
-                card.close_requested.connect(self._close_single_app)
-                card.details_requested.connect(self._inspect_app_group_details)
-                self.app_cards_layout.insertWidget(idx, card)
-
-        # 2. Table View (5 clean columns + icon-only actions)
-        for old_r in range(self.app_table.rowCount()):
-            old_w = self.app_table.cellWidget(old_r, 4)
-            if old_w is not None:
-                self.app_table.removeCellWidget(old_r, 4)
-                old_w.hide()
-                old_w.deleteLater()
-        self.app_table.clearContents()
-        self.app_table.setRowCount(len(apps))
-        for row, grp in enumerate(apps):
-            item = QTableWidgetItem(self.icon_cache.get_icon(grp.get("exe")), grp["app_name"])
-            item.setData(Qt.ItemDataRole.UserRole, grp)
-            self.app_table.setItem(row, 0, item)
-            self.app_table.setItem(row, 1, QTableWidgetItem(f"{grp['ram_mb']:,.0f} MB"))
-            self.app_table.setItem(row, 2, QTableWidgetItem(f"{grp['cpu']:.1f}%"))
-            self.app_table.setItem(row, 3, QTableWidgetItem(str(grp["process_count"])))
-
-            actions_w = QWidget()
-            actions_w.setMinimumWidth(160)
-            act_l = QHBoxLayout(actions_w)
-            act_l.setContentsMargins(4, 2, 4, 2)
-            act_l.setSpacing(5)
-            b_ana = create_icon_button("analyse", "Analyse memory", color=p["text_primary"], icon_size=15)
-            b_ana.clicked.connect(lambda _=False, g=grp: self._analyse_single_app_group(g))
-            b_trim = create_icon_button(
-                "trim",
-                "Free unused memory",
-                color=p["accent"] if grp.get("safe_for_trim") else p["text_muted"],
-                object_name="IconPrimaryBtn" if grp.get("safe_for_trim") else "IconBtn",
-                icon_size=15,
-            )
-            b_trim.setEnabled(bool(grp.get("safe_for_trim", False)))
-            b_trim.clicked.connect(lambda _=False, g=grp: self._clear_memory_single_app(g))
-            b_cls = create_icon_button(
-                "close",
-                "Close app",
-                color=p["warning"] if grp.get("safe_for_close") else p["text_muted"],
-                object_name="IconWarnBtn" if grp.get("safe_for_close") else "IconBtn",
-                icon_size=15,
-            )
-            b_cls.setEnabled(bool(grp.get("safe_for_close", False)))
-            b_cls.clicked.connect(lambda _=False, g=grp: self._close_single_app(g))
-            b_det = create_icon_button("info", "View details", color=p["text_secondary"], icon_size=15)
-            b_det.clicked.connect(lambda _=False, g=grp: self._inspect_app_group_details(g))
-            act_l.addWidget(b_ana)
-            act_l.addWidget(b_trim)
-            act_l.addWidget(b_cls)
-            act_l.addWidget(b_det)
-            self.app_table.setCellWidget(row, 4, actions_w)
+                b_trim.setEnabled(bool(grp.get("safe_for_trim", False)))
+                b_trim.clicked.connect(lambda _=False, g=grp: self._clear_memory_single_app(g))
+                b_cls = create_icon_button(
+                    "close",
+                    "Close app",
+                    color=p["warning"] if grp.get("safe_for_close") else p["text_muted"],
+                    object_name="IconWarnBtn" if grp.get("safe_for_close") else "IconBtn",
+                    icon_size=15,
+                )
+                b_cls.setEnabled(bool(grp.get("safe_for_close", False)))
+                b_cls.clicked.connect(lambda _=False, g=grp: self._close_single_app(g))
+                b_det = create_icon_button("info", "View details", color=p["text_secondary"], icon_size=15)
+                b_det.clicked.connect(lambda _=False, g=grp: self._inspect_app_group_details(g))
+                act_l.addWidget(b_ana)
+                act_l.addWidget(b_trim)
+                act_l.addWidget(b_cls)
+                act_l.addWidget(b_det)
+                self.app_table.setCellWidget(row, 4, actions_w)
 
         self._update_app_selection_summary(apps)
 
@@ -2142,42 +2233,51 @@ class RamReviveMainWindow(QMainWindow):
         return items
 
     def _render_background_views(self) -> None:
+        if not self._page_built[2]:
+            return
         items = self._get_filtered_background_items()
         valid_keys = {g["group_key"] for g in items}
         self._selected_bg_keys &= valid_keys
         cur_theme = self.config_manager.config.get("theme", "dark")
 
-        self._clear_layout_widgets(self.bg_cards_layout)
-        card_items = items[:80]
-        if not card_items:
-            empty = QLabel("No matching background apps.")
-            empty.setObjectName("MutedText")
-            self.bg_cards_layout.insertWidget(0, empty)
+        if self.bg_tabs.currentIndex() == 0:
+            self._clear_layout_widgets(self.bg_cards_layout)
+            card_items = items[:25]
+            if not card_items:
+                empty = QLabel("No matching background apps.")
+                empty.setObjectName("MutedText")
+                self.bg_cards_layout.insertWidget(0, empty)
+            else:
+                for idx, grp in enumerate(card_items):
+                    card = AppCardWidget(
+                        grp,
+                        self.icon_cache,
+                        show_details_btn=True,
+                        checked=(grp["group_key"] in self._selected_bg_keys),
+                        theme=cur_theme,
+                    )
+                    card.selection_changed.connect(self._on_bg_selection_changed)
+                    card.analyse_requested.connect(self._analyse_single_app_group)
+                    card.clear_memory_requested.connect(self._clear_memory_single_app)
+                    card.close_requested.connect(self._close_single_app)
+                    card.details_requested.connect(self._inspect_app_group_details)
+                    self.bg_cards_layout.insertWidget(idx, card)
+                if len(items) > len(card_items):
+                    more_btn = QPushButton(f"View all {len(items)} items in Table")
+                    more_btn.clicked.connect(lambda: self.bg_tabs.setCurrentIndex(1))
+                    self.bg_cards_layout.insertWidget(len(card_items), more_btn)
         else:
-            for idx, grp in enumerate(card_items):
-                card = AppCardWidget(
-                    grp,
-                    self.icon_cache,
-                    show_details_btn=True,
-                    checked=(grp["group_key"] in self._selected_bg_keys),
-                    theme=cur_theme,
-                )
-                card.selection_changed.connect(self._on_bg_selection_changed)
-                card.analyse_requested.connect(self._analyse_single_app_group)
-                card.clear_memory_requested.connect(self._clear_memory_single_app)
-                card.close_requested.connect(self._close_single_app)
-                card.details_requested.connect(self._inspect_app_group_details)
-                self.bg_cards_layout.insertWidget(idx, card)
-
-        self.bg_table.setRowCount(len(items))
-        for row, g in enumerate(items):
-            app_item = QTableWidgetItem(self.icon_cache.get_icon(g.get("exe")), g["app_name"])
-            app_item.setData(Qt.ItemDataRole.UserRole, g)
-            self.bg_table.setItem(row, 0, app_item)
-            self.bg_table.setItem(row, 1, QTableWidgetItem(f"{g['ram_mb']:,.0f} MB"))
-            self.bg_table.setItem(row, 2, QTableWidgetItem(f"{g['cpu']:.1f}%"))
-            self.bg_table.setItem(row, 3, QTableWidgetItem(str(g.get("process_count", 1))))
-            self.bg_table.setItem(row, 4, QTableWidgetItem(g["classification"]))
+            self._clear_layout_widgets(self.bg_cards_layout)
+            self.bg_table.setRowCount(len(items))
+            for row, g in enumerate(items):
+                use_exe = None if g["classification"] in ("Windows System", "Windows Service") else g.get("exe")
+                app_item = QTableWidgetItem(self.icon_cache.get_icon(use_exe), g["app_name"])
+                app_item.setData(Qt.ItemDataRole.UserRole, g)
+                self.bg_table.setItem(row, 0, app_item)
+                self.bg_table.setItem(row, 1, QTableWidgetItem(f"{g['ram_mb']:,.0f} MB"))
+                self.bg_table.setItem(row, 2, QTableWidgetItem(f"{g['cpu']:.1f}%"))
+                self.bg_table.setItem(row, 3, QTableWidgetItem(str(g.get("process_count", 1))))
+                self.bg_table.setItem(row, 4, QTableWidgetItem(g["classification"]))
 
         self._update_bg_selection_summary(items)
 
@@ -2412,6 +2512,8 @@ class RamReviveMainWindow(QMainWindow):
     # Process Manager Flat Table Actions
     # ------------------------------------------------------------------
     def _filter_process_table(self) -> None:
+        if not self._page_built[3]:
+            return
         query = self.proc_search.text().strip().lower()
         cls_filter = self.proc_class_filter.currentText()
         sort_idx = self.proc_sort_combo.currentIndex()
@@ -2441,7 +2543,9 @@ class RamReviveMainWindow(QMainWindow):
 
         self.proc_table.setRowCount(len(filtered))
         for row, p in enumerate(filtered):
-            name_item = QTableWidgetItem(self.icon_cache.get_icon(p.get("exe")), p["name"])
+            # Reuse cached fallback icon for Windows system/service entries to minimize Shell handle churn
+            use_exe = None if p["classification"] in ("Windows System", "Windows Service") else p.get("exe")
+            name_item = QTableWidgetItem(self.icon_cache.get_icon(use_exe), p["name"])
             name_item.setData(Qt.ItemDataRole.UserRole, p)
             self.proc_table.setItem(row, 0, name_item)
             self.proc_table.setItem(row, 1, QTableWidgetItem(str(p["pid"])))
@@ -2552,9 +2656,12 @@ class RamReviveMainWindow(QMainWindow):
 
     def _on_startup_loaded(self, entries: list[dict[str, Any]]) -> None:
         self._startup_entries = entries
-        self._render_startup_table()
+        if self._page_built[5]:
+            self._render_startup_table()
 
     def _render_startup_table(self) -> None:
+        if not self._page_built[5]:
+            return
         query = self.startup_search.text().strip().lower()
         filt_idx = self.startup_filter.currentIndex()
         sort_idx = self.startup_sort.currentIndex()
@@ -2721,10 +2828,9 @@ class RamReviveMainWindow(QMainWindow):
         self._update_process_caches(payload["proc_res"], payload["grouped"])
 
         analysis = payload["analysis"]
+        self._latest_analysis = analysis
         findings = analysis["findings"]
         scored = analysis["scored_processes"][:30]
-
-        self.analysis_status_lbl.setText(f"Status: {analysis['health_status']}")
 
         if self.config_manager.config.get("enable_history", True):
             top_proc = scored[0]["name"] if scored else "None"
@@ -2735,6 +2841,17 @@ class RamReviveMainWindow(QMainWindow):
                 top_process=str(top_proc),
                 summary=summary_txt,
             )
+
+        self._switch_page(4)
+        self._render_analysis_tables(analysis)
+        self._refresh_history_views()
+
+    def _render_analysis_tables(self, analysis: dict[str, Any]) -> None:
+        if not self._page_built[4]:
+            return
+        findings = analysis["findings"]
+        scored = analysis["scored_processes"][:30]
+        self.analysis_status_lbl.setText(f"Status: {analysis['health_status']}")
 
         self.findings_table.setRowCount(len(findings))
         p = get_palette(self.config_manager.config.get("theme", "dark"))
@@ -2761,9 +2878,6 @@ class RamReviveMainWindow(QMainWindow):
             self.scored_table.setItem(row, 2, QTableWidgetItem(f"{item['ram_mb']:,.1f} MB"))
             self.scored_table.setItem(row, 3, QTableWidgetItem(f"{item.get('growth_mb', 0.0):+.1f} MB"))
             self.scored_table.setItem(row, 4, QTableWidgetItem(str(item["classification"])))
-
-        self._refresh_history_views()
-        self._switch_page(4)
 
     def run_clear_workflow(self) -> None:
         if self._cleanup_in_progress:
@@ -2832,6 +2946,9 @@ class RamReviveMainWindow(QMainWindow):
         )
 
     def _on_virtual_memory_loaded(self, vm_info: dict[str, Any]) -> None:
+        self._latest_vm_info = vm_info
+        if not self._page_built[6]:
+            return
         self.vm_commit_card.set_value(
             f"{vm_info['commit_total_gb']:.1f} / {vm_info['commit_limit_gb']:.1f} GB",
             f"{vm_info['commit_percent']:.0f}% used",
@@ -2892,14 +3009,17 @@ class RamReviveMainWindow(QMainWindow):
             QMessageBox.warning(self, "DISM /CheckHealth", res["error"])
 
     def _refresh_history_views(self) -> None:
+        if not self._page_built[7]:
+            return
         idx_hours = {0: 1, 1: 6, 2: 24, 3: 24 * 7}
         hours = idx_hours.get(self.hist_range_combo.currentIndex(), 24)
         samples = self.db.get_memory_history(hours=hours, limit=500)
 
         self.hist_empty_lbl.setVisible(len(samples) == 0)
-        xs = list(range(len(samples)))
-        self.hist_ram_curve.setData(xs, [s["ram_percent"] for s in samples])
-        self.hist_cpu_curve.setData(xs, [s["cpu_percent"] for s in samples])
+        self.hist_plot.set_series_data(
+            ram=[s["ram_percent"] for s in samples],
+            cpu=[s["cpu_percent"] for s in samples],
+        )
 
         recent_samples = list(reversed(samples))[:150]
         self.mem_samples_table.setRowCount(len(recent_samples))
@@ -3065,7 +3185,7 @@ class RamReviveMainWindow(QMainWindow):
             f"RamRevive v{ver}\n"
             "Smarter Memory. Faster Performance.\n\n"
             "Windows 10 / 11 Memory Intelligence, Process Diagnostics & Safe Optimization Suite.\n"
-            "Built with Python, PySide6, psutil, Win32 APIs, PyQtGraph, and SQLite.",
+            "Built with Python, PySide6, psutil, Win32 APIs, and SQLite.",
         )
 
     # ------------------------------------------------------------------
@@ -3098,5 +3218,6 @@ class RamReviveMainWindow(QMainWindow):
                 worker.wait(2000)
         if self.tray_icon:
             self.tray_icon.hide()
+        self.icon_cache.clear_cache()
         event.accept()
         QApplication.quit()

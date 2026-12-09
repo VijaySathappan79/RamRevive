@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import pyqtgraph as pg
 from PySide6.QtCore import QFileInfo, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
@@ -357,23 +356,123 @@ class UtilizationRing(QWidget):
         painter.drawText(sub_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._status_text)
 
 
-class _StaticPlotWidget(pg.PlotWidget):
-    """PlotWidget that passes wheel events to parent scroll areas instead of trapping scroll."""
+class LightweightLineChart(QWidget):
+    """Zero-dependency pure-PySide6 QPainter real-time line chart with fixed circular buffers."""
 
-    def wheelEvent(self, ev: Any) -> None:
-        ev.ignore()
+    def __init__(
+        self,
+        max_points: int = 90,
+        theme: str = "dark",
+        series_specs: list[tuple[str, str, bool]] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.max_points = max_points
+        self._theme = theme
+        specs = series_specs or [
+            ("ram", "#00A8FF", False),
+            ("commit", "#22D3EE", True),
+            ("cpu", "#10B981", False),
+        ]
+        self._series_specs = specs
+        self._buffers: dict[str, deque[float]] = {
+            name: deque(maxlen=max_points) for name, _, _ in specs
+        }
+        self.setMinimumHeight(175)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def wheelEvent(self, event: Any) -> None:
+        event.ignore()
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = theme
+        self.update()
+
+    def append_values(self, **values: float) -> None:
+        for name, _, _ in self._series_specs:
+            if name in values:
+                self._buffers[name].append(max(0.0, min(100.0, float(values[name]))))
+        self.update()
+
+    def set_series_data(self, **series_lists: list[float]) -> None:
+        for name, _, _ in self._series_specs:
+            if name in series_lists:
+                buf = self._buffers[name]
+                buf.clear()
+                for val in series_lists[name][-self.max_points :]:
+                    buf.append(max(0.0, min(100.0, float(val))))
+        self.update()
+
+    def paintEvent(self, event: Any) -> None:
+        p = get_palette(self._theme)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        outer = QRectF(self.rect())
+        painter.fillRect(outer, QColor(p["chart_bg"]))
+
+        left_pad = 36.0
+        right_pad = 10.0
+        top_pad = 10.0
+        bottom_pad = 10.0
+        plot_w = max(20.0, outer.width() - left_pad - right_pad)
+        plot_h = max(20.0, outer.height() - top_pad - bottom_pad)
+        plot_rect = QRectF(left_pad, top_pad, plot_w, plot_h)
+
+        # Horizontal grid lines & percentage axis labels
+        grid_pen = QPen(QColor(p["chart_grid"]), 1.0, Qt.PenStyle.SolidLine)
+        label_pen = QPen(QColor(p["text_muted"]))
+        font = QFont("Segoe UI")
+        font.setPixelSize(11)
+        painter.setFont(font)
+
+        for pct_val in (0, 25, 50, 75, 100):
+            y = plot_rect.bottom() - (pct_val / 100.0) * plot_rect.height()
+            painter.setPen(grid_pen)
+            painter.drawLine(QPointF(plot_rect.left(), y), QPointF(plot_rect.right(), y))
+            painter.setPen(label_pen)
+            lbl_rect = QRectF(0.0, y - 8.0, left_pad - 6.0, 16.0)
+            painter.drawText(lbl_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{pct_val}")
+
+        # Draw series polylines cleanly inside plot_rect
+        for idx, (name, color_hex, dashed) in enumerate(self._series_specs):
+            pts_raw = self._buffers.get(name)
+            if not pts_raw:
+                continue
+            n = len(pts_raw)
+            path = QPainterPath()
+            for i, val in enumerate(pts_raw):
+                x = plot_rect.left() if n == 1 else plot_rect.left() + (i / (n - 1)) * plot_rect.width()
+                y = plot_rect.bottom() - (val / 100.0) * plot_rect.height()
+                if i == 0:
+                    path.moveTo(x, y)
+                else:
+                    path.lineTo(x, y)
+
+            if idx == 0 and n >= 2:
+                fill_path = QPainterPath(path)
+                last_x = plot_rect.right()
+                fill_path.lineTo(last_x, plot_rect.bottom())
+                fill_path.lineTo(plot_rect.left(), plot_rect.bottom())
+                fill_path.closeSubpath()
+                fill_color = QColor(color_hex)
+                fill_color.setAlpha(28)
+                painter.fillPath(fill_path, fill_color)
+
+            pen_style = Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine
+            pen = QPen(QColor(color_hex), 2.0 if not dashed else 1.7, pen_style, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
 
 
 class LivePerformanceChart(QFrame):
-    """Real-time PyQtGraph chart tracking RAM %, Commit %, and CPU %."""
+    """Real-time zero-overhead chart tracking RAM %, Commit %, and CPU %."""
 
     def __init__(self, max_points: int = 90, theme: str = "dark", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("Card")
         self.max_points = max_points
-        self._ram_pts: deque[float] = deque(maxlen=max_points)
-        self._commit_pts: deque[float] = deque(maxlen=max_points)
-        self._cpu_pts: deque[float] = deque(maxlen=max_points)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
@@ -393,40 +492,27 @@ class LivePerformanceChart(QFrame):
         header.addWidget(self.legend_label)
         layout.addLayout(header)
 
-        self.plot = _StaticPlotWidget()
-        self.plot.setMinimumHeight(180)
-        self.plot.setYRange(0, 100, padding=0.04)
-        self.plot.setMouseEnabled(x=False, y=False)
-        self.plot.hideButtons()
-        self.plot.showGrid(x=True, y=True, alpha=0.22)
-        self.plot.setLabel("left", "%")
-        self.plot.getAxis("left").setWidth(38)
-        self.plot.getAxis("bottom").setStyle(showValues=False)
-
-        self.ram_curve = self.plot.plot(pen=pg.mkPen("#00A8FF", width=2.4))
-        self.commit_curve = self.plot.plot(pen=pg.mkPen("#22D3EE", width=1.8, style=Qt.PenStyle.DashLine))
-        self.cpu_curve = self.plot.plot(pen=pg.mkPen("#10B981", width=2.0))
-
-        layout.addWidget(self.plot)
+        self.plot = LightweightLineChart(max_points=max_points, theme=theme)
+        layout.addWidget(self.plot, 1)
         self.apply_theme(theme)
 
+    @property
+    def _ram_pts(self) -> deque[float]:
+        return self.plot._buffers["ram"]
+
+    @property
+    def _commit_pts(self) -> deque[float]:
+        return self.plot._buffers["commit"]
+
+    @property
+    def _cpu_pts(self) -> deque[float]:
+        return self.plot._buffers["cpu"]
+
     def apply_theme(self, theme: str) -> None:
-        p = get_palette(theme)
-        self.plot.setBackground(p["chart_bg"])
-        axis_pen = pg.mkPen(p["text_secondary"])
-        for axis_name in ("left", "bottom"):
-            axis = self.plot.getAxis(axis_name)
-            axis.setPen(axis_pen)
-            axis.setTextPen(axis_pen)
+        self.plot.set_theme(theme)
 
     def add_sample(self, ram_pct: float, commit_pct: float, cpu_pct: float) -> None:
-        self._ram_pts.append(ram_pct)
-        self._commit_pts.append(commit_pct)
-        self._cpu_pts.append(cpu_pct)
-        xs = list(range(len(self._ram_pts)))
-        self.ram_curve.setData(xs, list(self._ram_pts))
-        self.commit_curve.setData(xs, list(self._commit_pts))
-        self.cpu_curve.setData(xs, list(self._cpu_pts))
+        self.plot.append_values(ram=ram_pct, commit=commit_pct, cpu=cpu_pct)
 
 
 class SafeOptimizationDialog(QDialog):
@@ -587,27 +673,40 @@ class OptimizationResultDialog(QDialog):
 
 
 class IconCache:
-    """Extracts and caches real Windows executable icons via QFileIconProvider."""
+    """Bounded LRU cache extracting real Windows executable icons on demand via QFileIconProvider."""
 
-    def __init__(self) -> None:
-        self._provider = QFileIconProvider()
-        self._cache: dict[str, QIcon] = {}
-        self._pixmap_cache: dict[tuple[str, int], QPixmap] = {}
+    def __init__(self, max_icons: int = 96) -> None:
+        self._max_icons = max(16, int(max_icons))
+        self._provider: QFileIconProvider | None = None
+        self._cache: OrderedDict[str, QIcon] = OrderedDict()
+        self._pixmap_cache: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
         self._fallback_icon: QIcon | None = None
+
+    def size(self) -> int:
+        return len(self._cache)
+
+    def clear_cache(self) -> None:
+        self._cache.clear()
+        self._pixmap_cache.clear()
 
     def get_icon(self, exe_path: str | None) -> QIcon:
         path = (exe_path or "").strip()
         key = path.lower()
         if key and key in self._cache:
+            self._cache.move_to_end(key)
             return self._cache[key]
 
         if path and Path(path).exists():
+            if self._provider is None:
+                self._provider = QFileIconProvider()
             icon = self._provider.icon(QFileInfo(path))
             if not icon.isNull():
-                if len(self._cache) > 800:
-                    self._cache.clear()
-                    self._pixmap_cache.clear()
                 self._cache[key] = icon
+                self._cache.move_to_end(key)
+                while len(self._cache) > self._max_icons:
+                    evicted_key, _ = self._cache.popitem(last=False)
+                    for pk in [k for k in self._pixmap_cache if k[0] == evicted_key]:
+                        self._pixmap_cache.pop(pk, None)
                 return icon
 
         if self._fallback_icon is None:
@@ -623,10 +722,14 @@ class IconCache:
     def get_pixmap(self, exe_path: str | None, size: int = 32) -> QPixmap:
         key = ((exe_path or "").strip().lower(), size)
         if key in self._pixmap_cache:
+            self._pixmap_cache.move_to_end(key)
             return self._pixmap_cache[key]
         icon = self.get_icon(exe_path)
         pix = icon.pixmap(size, size)
         self._pixmap_cache[key] = pix
+        self._pixmap_cache.move_to_end(key)
+        while len(self._pixmap_cache) > self._max_icons:
+            self._pixmap_cache.popitem(last=False)
         return pix
 
 
@@ -1018,3 +1121,73 @@ class ProcessDetailsDialog(QDialog):
     def _choose(self, action: str) -> None:
         self.selected_action = action
         self.accept()
+
+
+class SelfDiagnosticsDialog(QDialog):
+    """Displays RamRevive's own live OS resource footprint and allows exporting a diagnostic snapshot."""
+
+    def __init__(self, snapshot: dict[str, Any], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("RamRevive — Self-Performance Diagnostics")
+        self.resize(520, 420)
+        self._snapshot = dict(snapshot)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        title = QLabel("RamRevive Self-Usage")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        table = QTableWidget(0, 2)
+        table.setHorizontalHeaderLabels(["Metric", "Measured Value"])
+        table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(34)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setShowGrid(False)
+        hv = table.horizontalHeader()
+        hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+
+        rows = [
+            ("Working Set", f"{snapshot.get('ws_mb', 0.0):.1f} MB"),
+            ("Private Working Set (USS)", f"{snapshot.get('private_ws_mb', 0.0):.1f} MB"),
+            ("Private Bytes", f"{snapshot.get('private_bytes_mb', 0.0):.1f} MB"),
+            ("CPU Usage", f"{snapshot.get('cpu_pct', 0.0):.2f}%"),
+            ("Threads", str(snapshot.get("threads", 0))),
+            ("OS Handles", str(snapshot.get("handles", 0))),
+            ("Monitoring Worker", str(snapshot.get("monitor_status", "Paused"))),
+            ("SQLite Database Size", f"{snapshot.get('db_size_kb', 0.0):.1f} KB"),
+            ("Icon Cache Entries", f"{snapshot.get('icon_cache_count', 0)} / {snapshot.get('icon_cache_max', 96)}"),
+            ("Memory Growth Trend", str(snapshot.get("growth_trend", "Stable"))),
+            ("Application Uptime", str(snapshot.get("uptime_str", "0s"))),
+        ]
+        table.setRowCount(len(rows))
+        for idx, (k, v) in enumerate(rows):
+            table.setItem(idx, 0, QTableWidgetItem(k))
+            table.setItem(idx, 1, QTableWidgetItem(v))
+        layout.addWidget(table, 1)
+
+        btn_row = QHBoxLayout()
+        export_btn = QPushButton("Export Report")
+        export_btn.clicked.connect(self._export_report)
+        done_btn = QPushButton("Done")
+        done_btn.setObjectName("PrimaryButton")
+        done_btn.clicked.connect(self.accept)
+        btn_row.addWidget(export_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(done_btn)
+        layout.addLayout(btn_row)
+
+    def _export_report(self) -> None:
+        import json
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Self-Diagnostic Report", "ramrevive_diagnostics.json", "JSON Files (*.json)"
+        )
+        if not path:
+            return
+        Path(path).write_text(json.dumps(self._snapshot, indent=2), encoding="utf-8")
+        QMessageBox.information(self, "Export Complete", f"Diagnostic snapshot saved to:\n{path}")

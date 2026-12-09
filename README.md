@@ -8,8 +8,8 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/VijaySathappan79/RamRevive)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![GUI](https://img.shields.io/badge/UI-PySide6%20%2B%20PyQtGraph-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![Tests](https://img.shields.io/badge/Pytest-39%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
+[![GUI](https://img.shields.io/badge/UI-PySide6%20Native-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
+[![Tests](https://img.shields.io/badge/Pytest-43%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
 
 </div>
 
@@ -142,7 +142,7 @@ pip install -r requirements.txt
 Verify dependencies and launch:
 
 ```cmd
-python -c "import PySide6, psutil, pyqtgraph, win32api; print('RamRevive dependencies OK')"
+python -c "import PySide6, psutil, win32api; print('RamRevive dependencies OK')"
 python -m pip check
 python main.py
 ```
@@ -151,7 +151,7 @@ python main.py
 
 ## Testing & Verification
 
-Run bytecode compilation, dependency checks, the full **39-test** `pytest` suite, and coverage analysis:
+Run bytecode compilation, dependency checks, the full **43-test** `pytest` suite, and coverage analysis:
 
 ```cmd
 python -m compileall -q core ui main.py build_exe.py
@@ -160,11 +160,17 @@ python -m pytest tests -v
 python -m pytest tests --cov=core --cov=ui --cov-report=term-missing
 ```
 
-**Latest Verified Run:**
-- `compileall`: Exit `0`
-- `pip check`: `No broken requirements found.`
-- `pytest`: **39 passed** (`81%` total coverage across `core/` & `ui/`).
-- Measured offscreen performance: `0.21s` startup, `0.02%` avg idle CPU during monitoring, `~85–92 MB` private USS memory.
+### Measured Self-Optimization Footprint (Windows 11, Live Active Monitoring)
+
+| Metric | Before Optimization | After Optimization | Reduction |
+|---|---:|---:|---:|
+| Working Set | 239.44 MB | **137.14 MB** | **-42.7%** |
+| Private Working Set (USS) | 168.07 MB | **87.03 MB** | **-48.2%** |
+| Private Bytes | 722.41 MB | **92.52 MB** | **-87.2%** |
+| Steady Monitoring CPU % | — | **0.06%** | — |
+| Active OS Threads | 23 | **16** | **-30.4%** |
+
+*(Key optimizations: replaced PyQtGraph/NumPy/OpenBLAS with zero-dependency `QPainter` ring-buffered charts, lazy page construction for Pages 1–8, LRU `IconCache(max_icons=96)`, batched SQLite writes with 1 MB `PRAGMA cache_size`, and removed background 300-process polling while idle on Dashboard.)*
 
 ---
 

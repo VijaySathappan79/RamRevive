@@ -11,6 +11,8 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,7 +67,7 @@ class FILETIME(ctypes.Structure):
     ]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WindowsMemoryMetrics:
     """Native Windows memory and commit metrics in bytes."""
 
@@ -383,8 +385,10 @@ def set_startup_launch(enabled: bool, app_name: str = "RamRevive") -> tuple[bool
         return False, f"Could not update startup registry entry: {exc}"
 
 
-_EXE_METADATA_CACHE: dict[str, dict[str, str]] = {}
+_EXE_METADATA_CACHE: OrderedDict[str, dict[str, str]] = OrderedDict()
 _EXE_METADATA_LOCK = threading.Lock()
+_SERVICE_MAP_CACHE: dict[int, list[str]] = {}
+_SERVICE_MAP_TS: float = 0.0
 
 
 def get_exe_metadata(exe_path: str) -> dict[str, str]:
@@ -399,6 +403,7 @@ def get_exe_metadata(exe_path: str) -> dict[str, str]:
     with _EXE_METADATA_LOCK:
         cached = _EXE_METADATA_CACHE.get(key)
         if cached is not None:
+            _EXE_METADATA_CACHE.move_to_end(key)
             return cached
 
     result = dict(empty)
@@ -425,14 +430,19 @@ def get_exe_metadata(exe_path: str) -> dict[str, str]:
             pass
 
     with _EXE_METADATA_LOCK:
-        if len(_EXE_METADATA_CACHE) > 2000:
-            _EXE_METADATA_CACHE.clear()
         _EXE_METADATA_CACHE[key] = result
+        _EXE_METADATA_CACHE.move_to_end(key)
+        while len(_EXE_METADATA_CACHE) > 256:
+            _EXE_METADATA_CACHE.popitem(last=False)
     return result
 
 
-def get_service_pid_map() -> dict[int, list[str]]:
-    """Return mapping of PID -> list of running Windows service names."""
+def get_service_pid_map(ttl_seconds: float = 15.0) -> dict[int, list[str]]:
+    """Return mapping of PID -> list of running Windows service names with short TTL caching."""
+    global _SERVICE_MAP_CACHE, _SERVICE_MAP_TS
+    now = time.monotonic()
+    if _SERVICE_MAP_CACHE and (now - _SERVICE_MAP_TS) < ttl_seconds:
+        return _SERVICE_MAP_CACHE
     mapping: dict[int, list[str]] = {}
     if not IS_WINDOWS:
         return mapping
@@ -449,6 +459,8 @@ def get_service_pid_map() -> dict[int, list[str]]:
                 continue
     except Exception as exc:
         logger.debug("Service enumeration failed: %s", exc)
+    _SERVICE_MAP_CACHE = mapping
+    _SERVICE_MAP_TS = now
     return mapping
 
 

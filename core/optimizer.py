@@ -16,7 +16,7 @@ from core.windows_api import empty_working_set
 logger = logging.getLogger("ramrevive.optimizer")
 
 
-@dataclass
+@dataclass(slots=True)
 class OptimizationCandidate:
     """Eligible process candidate proposed to the user before taking any action."""
 
@@ -32,7 +32,7 @@ class OptimizationCandidate:
     reason: str
 
 
-@dataclass
+@dataclass(slots=True)
 class OptimizationActionResult:
     """Measured outcome of a single optimization action."""
 
@@ -46,7 +46,7 @@ class OptimizationActionResult:
     details: str
 
 
-@dataclass
+@dataclass(slots=True)
 class OptimizationReport:
     """Complete before/after verified report of an optimization run."""
 

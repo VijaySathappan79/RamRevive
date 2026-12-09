@@ -74,7 +74,7 @@ SECURITY_PUBLISHER_KEYWORDS = (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SafetyAssessment:
     """Multi-factor safety decision for a process or grouped application."""
 

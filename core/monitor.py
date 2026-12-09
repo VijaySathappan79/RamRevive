@@ -58,6 +58,38 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+_SELF_PROC: psutil.Process | None = None
+_LOGICAL_CPUS: int = max(1, psutil.cpu_count(logical=True) or 1)
+_APP_START_MONO: float = time.monotonic()
+
+
+def get_self_resource_usage() -> dict[str, Any]:
+    """Measure RamRevive's own genuine Windows memory, CPU, thread, and handle usage."""
+    global _SELF_PROC
+    if _SELF_PROC is None:
+        _SELF_PROC = psutil.Process(os.getpid())
+        _SELF_PROC.cpu_percent(interval=None)
+    p = _SELF_PROC
+    mb = 1048576.0
+    mi = p.memory_info()
+    try:
+        mfi = p.memory_full_info()
+        uss_bytes = int(getattr(mfi, "uss", 0) or 0)
+    except (psutil.AccessDenied, AttributeError):
+        uss_bytes = int(getattr(mi, "private", mi.rss) or mi.rss)
+    cpu_pct = round(min(100.0, max(0.0, p.cpu_percent(interval=None) / _LOGICAL_CPUS)), 2)
+    return {
+        "pid": p.pid,
+        "ws_mb": round(mi.rss / mb, 1),
+        "private_ws_mb": round(uss_bytes / mb, 1),
+        "private_bytes_mb": round(getattr(mi, "private", mi.rss) / mb, 1),
+        "cpu_pct": cpu_pct,
+        "threads": int(p.num_threads()),
+        "handles": int(p.num_handles()) if hasattr(p, "num_handles") else 0,
+        "uptime_seconds": max(0.0, time.monotonic() - _APP_START_MONO),
+    }
+
+
 def _safe_swap_metrics(win_mem: Any | None) -> tuple[int, int, float, bool]:
     """Read swap/page-file metrics safely even when Windows PDH counters are disabled."""
     try:
@@ -263,6 +295,8 @@ class DatabaseManager:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA cache_size=-1024;")
+            conn.execute("PRAGMA temp_store=FILE;")
             return conn
         except Exception:
             conn.close()
@@ -436,29 +470,44 @@ class DatabaseManager:
             conn.close()
 
     def record_memory_sample(self, stats: dict[str, Any]) -> None:
+        self.record_memory_batch([stats])
+
+    def record_memory_batch(self, samples: list[dict[str, Any]]) -> None:
+        if not samples:
+            return
         gb = 1024 ** 3
+        rows = [
+            (
+                s.get("timestamp") or datetime.now().isoformat(timespec="seconds"),
+                round(s["used"] / gb, 4),
+                round(s["available"] / gb, 4),
+                float(s["percent"]),
+                round(s["commit_used"] / gb, 4),
+                round(s["swap_used"] / gb, 4),
+                float(s["cpu"]),
+            )
+            for s in samples
+        ]
         with self._lock:
             try:
                 with self._session() as conn:
-                    conn.execute(
+                    conn.executemany(
                         """
                         INSERT INTO memory_history (
                             timestamp, ram_used, ram_available, ram_percent,
                             commit_used, pagefile_used, cpu_percent
                         ) VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (
-                            stats.get("timestamp") or datetime.now().isoformat(timespec="seconds"),
-                            round(stats["used"] / gb, 4),
-                            round(stats["available"] / gb, 4),
-                            float(stats["percent"]),
-                            round(stats["commit_used"] / gb, 4),
-                            round(stats["swap_used"] / gb, 4),
-                            float(stats["cpu"]),
-                        ),
+                        rows,
                     )
             except sqlite3.Error as exc:
-                logger.error("Failed to record memory sample: %s", exc)
+                logger.error("Failed to record memory sample(s): %s", exc)
+
+    def get_database_size_kb(self) -> float:
+        try:
+            return round(self.db_path.stat().st_size / 1024.0, 1) if self.db_path.exists() else 0.0
+        except OSError:
+            return 0.0
 
     def record_process_samples(self, processes: list[dict[str, Any]], timestamp: str | None = None) -> None:
         if not processes:

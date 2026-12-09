@@ -12,7 +12,7 @@ from core.process_manager import BROWSER_EXECUTABLES
 logger = logging.getLogger("ramrevive.analyzer")
 
 
-@dataclass
+@dataclass(slots=True)
 class AnalysisFinding:
     """Structured memory intelligence finding with evidence and recommendation."""
 
