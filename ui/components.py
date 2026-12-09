@@ -623,13 +623,37 @@ class SafeOptimizationDialog(QDialog):
             self.table.setCellWidget(row, 3, combo)
             self._action_combos.append(combo)
 
-        layout.addWidget(self.table, 1)
+        if self.candidates:
+            layout.addWidget(self.table, 1)
+        else:
+            self.table.setVisible(False)
+            os_card = QFrame()
+            os_card.setObjectName("Card")
+            os_l = QVBoxLayout(os_card)
+            os_l.setContentsMargins(16, 16, 16, 16)
+            os_l.setSpacing(6)
+            prot_os_mb = float(plan.get("protected_os_mb", 0.0))
+            title_lbl = QLabel("No Non-OS Optimization Targets Available")
+            title_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+            body_lbl = QLabel(
+                f"Protected Windows OS, security, and system services currently hold {prot_os_mb:,.0f} MB of RAM, "
+                "and RamRevive excludes those components for system stability. No eligible user apps exceed the cleanup threshold."
+                if prot_os_mb > 0
+                else "No eligible user or background apps currently exceed the cleanup threshold."
+            )
+            body_lbl.setObjectName("MutedText")
+            body_lbl.setWordWrap(True)
+            os_l.addWidget(title_lbl)
+            os_l.addWidget(body_lbl)
+            layout.addWidget(os_card, 1)
 
         btn_row = QHBoxLayout()
         skip_btn = QPushButton("Skip All")
         skip_btn.clicked.connect(lambda: self._set_all_actions(0))
         trim_all_btn = QPushButton("Free All")
         trim_all_btn.clicked.connect(lambda: self._set_all_actions(1))
+        skip_btn.setVisible(bool(self.candidates))
+        trim_all_btn.setVisible(bool(self.candidates))
 
         cancel_btn = create_icon_button("close", "Cancel", color=p["text_primary"])
         cancel_btn.clicked.connect(self.reject)
@@ -822,10 +846,12 @@ class AppCardWidget(QFrame):
         outer.setContentsMargins(14, 11, 14, 11)
         outer.setSpacing(12)
 
+        is_protected = bool(app_group.get("protected", False))
         self.checkbox = QCheckBox()
-        is_bulk_safe = bool(app_group.get("safe_for_bulk_close", False))
+        is_bulk_safe = bool(app_group.get("safe_for_bulk_close", False)) and not is_protected
         self.checkbox.setEnabled(is_bulk_safe)
         self.checkbox.setChecked(checked and is_bulk_safe)
+        self.checkbox.setVisible(is_bulk_safe)
         if not is_bulk_safe:
             self.checkbox.setToolTip(str(app_group.get("safety_reason", "Protected")))
         self.checkbox.toggled.connect(
@@ -891,29 +917,41 @@ class AppCardWidget(QFrame):
         btn_col = QHBoxLayout()
         btn_col.setSpacing(6)
 
-        analyse_btn = create_icon_button("analyse", "Analyse memory", color=p["text_primary"])
-        analyse_btn.clicked.connect(lambda: self.analyse_requested.emit(self.app_group))
-        btn_col.addWidget(analyse_btn)
+        if is_protected:
+            prot_pill = QLabel("OS Protected")
+            prot_pill.setStyleSheet(
+                f"color: {p['success']}; background-color: transparent; "
+                f"border: 1px solid {p['border']}; border-radius: 6px; "
+                f"padding: 3px 8px; font-size: 11px; font-weight: 600;"
+            )
+            prot_pill.setToolTip(str(app_group.get("safety_reason", "Protected Windows component")))
+            btn_col.addWidget(prot_pill)
 
-        trim_btn = create_icon_button(
-            "trim",
-            "Free unused memory" if app_group.get("safe_for_trim") else str(app_group.get("safety_reason", "Protected")),
-            color=p["accent"] if app_group.get("safe_for_trim") else p["text_muted"],
-            object_name="IconPrimaryBtn" if app_group.get("safe_for_trim") else "IconBtn",
-        )
-        trim_btn.setEnabled(bool(app_group.get("safe_for_trim", False)))
-        trim_btn.clicked.connect(lambda: self.clear_memory_requested.emit(self.app_group))
-        btn_col.addWidget(trim_btn)
+        self.analyse_btn = create_icon_button("analyse", "Analyse memory", color=p["text_primary"])
+        self.analyse_btn.clicked.connect(lambda: self.analyse_requested.emit(self.app_group))
+        btn_col.addWidget(self.analyse_btn)
 
-        close_btn = create_icon_button(
-            "close",
-            "Close app" if app_group.get("safe_for_close") else str(app_group.get("safety_reason", "Protected")),
-            color=p["warning"] if app_group.get("safe_for_close") else p["text_muted"],
-            object_name="IconWarnBtn" if app_group.get("safe_for_close") else "IconBtn",
-        )
-        close_btn.setEnabled(bool(app_group.get("safe_for_close", False)))
-        close_btn.clicked.connect(lambda: self.close_requested.emit(self.app_group))
-        btn_col.addWidget(close_btn)
+        self.trim_btn: QPushButton | None = None
+        if bool(app_group.get("safe_for_trim", False)) and not is_protected:
+            self.trim_btn = create_icon_button(
+                "trim",
+                "Free unused memory",
+                color=p["accent"],
+                object_name="IconPrimaryBtn",
+            )
+            self.trim_btn.clicked.connect(lambda: self.clear_memory_requested.emit(self.app_group))
+            btn_col.addWidget(self.trim_btn)
+
+        self.close_btn: QPushButton | None = None
+        if bool(app_group.get("safe_for_close", False)) and not is_protected:
+            self.close_btn = create_icon_button(
+                "close",
+                "Close app",
+                color=p["warning"],
+                object_name="IconWarnBtn",
+            )
+            self.close_btn.clicked.connect(lambda: self.close_requested.emit(self.app_group))
+            btn_col.addWidget(self.close_btn)
 
         if show_details_btn:
             det_btn = create_icon_button("info", "View details", color=p["text_secondary"])
@@ -1117,43 +1155,54 @@ class ProcessDetailsDialog(QDialog):
 
         btn_row = QHBoxLayout()
         is_prot = bool(proc_info.get("protected"))
-        can_trim = bool(proc_info.get("safe_for_trim", not is_prot))
-        can_close = bool(proc_info.get("safe_for_close", not is_prot))
+        can_trim = bool(proc_info.get("safe_for_trim", not is_prot)) and not is_prot
+        can_close = bool(proc_info.get("safe_for_close", not is_prot)) and not is_prot
 
-        trim_btn = create_icon_button(
-            "trim",
-            "Free unused memory",
-            color=p["accent"] if can_trim else p["text_muted"],
-            object_name="IconPrimaryBtn" if can_trim else "IconBtn",
-        )
-        trim_btn.setEnabled(can_trim)
-        trim_btn.clicked.connect(lambda: self._choose("trim"))
+        self.trim_btn: QPushButton | None = None
+        if can_trim:
+            self.trim_btn = create_icon_button(
+                "trim",
+                "Free unused memory",
+                color=p["accent"],
+                object_name="IconPrimaryBtn",
+            )
+            self.trim_btn.clicked.connect(lambda: self._choose("trim"))
+            btn_row.addWidget(self.trim_btn)
 
-        close_proc_btn = create_icon_button(
-            "close",
-            "Close app normally",
-            color=p["warning"] if can_close else p["text_muted"],
-            object_name="IconWarnBtn" if can_close else "IconBtn",
-        )
-        close_proc_btn.setEnabled(can_close)
-        close_proc_btn.clicked.connect(lambda: self._choose("close"))
+        self.close_proc_btn: QPushButton | None = None
+        if can_close:
+            self.close_proc_btn = create_icon_button(
+                "close",
+                "Close app normally",
+                color=p["warning"],
+                object_name="IconWarnBtn",
+            )
+            self.close_proc_btn.clicked.connect(lambda: self._choose("close"))
+            btn_row.addWidget(self.close_proc_btn)
 
-        force_btn = create_icon_button(
-            "trash",
-            "Force terminate (unsaved work may be lost)",
-            color=p["critical"] if (can_close and not is_prot) else p["text_muted"],
-            object_name="IconDangerBtn" if (can_close and not is_prot) else "IconBtn",
-        )
-        force_btn.setEnabled(can_close and not is_prot)
-        force_btn.clicked.connect(self._confirm_force_close)
+        self.force_btn: QPushButton | None = None
+        if can_close and not is_prot:
+            self.force_btn = create_icon_button(
+                "trash",
+                "Force terminate (unsaved work may be lost)",
+                color=p["critical"],
+                object_name="IconDangerBtn",
+            )
+            self.force_btn.clicked.connect(self._confirm_force_close)
+            btn_row.addWidget(self.force_btn)
+
+        if is_prot or (not can_trim and not can_close):
+            shield_icon = QLabel()
+            shield_icon.setPixmap(make_vector_icon("shield", p["success"], 16).pixmap(16, 16))
+            prot_note = QLabel("OS Protected — Windows system or security processes cannot be closed.")
+            prot_note.setObjectName("MutedText")
+            btn_row.addWidget(shield_icon)
+            btn_row.addWidget(prot_note)
 
         done_btn = QPushButton("Done")
         done_btn.setObjectName("PrimaryButton")
         done_btn.clicked.connect(self.reject)
 
-        btn_row.addWidget(trim_btn)
-        btn_row.addWidget(close_proc_btn)
-        btn_row.addWidget(force_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(done_btn)
         layout.addLayout(btn_row)

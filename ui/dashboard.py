@@ -776,6 +776,7 @@ class RamReviveMainWindow(QMainWindow):
 
         bulk_card = QFrame()
         bulk_card.setObjectName("Card")
+        self.app_bulk_card = bulk_card
         b_layout = QHBoxLayout(bulk_card)
         b_layout.setContentsMargins(14, 9, 14, 9)
         b_layout.setSpacing(8)
@@ -907,6 +908,7 @@ class RamReviveMainWindow(QMainWindow):
 
         bulk_card = QFrame()
         bulk_card.setObjectName("Card")
+        self.bg_bulk_card = bulk_card
         b_layout = QHBoxLayout(bulk_card)
         b_layout.setContentsMargins(14, 9, 14, 9)
         b_layout.setSpacing(8)
@@ -1026,6 +1028,8 @@ class RamReviveMainWindow(QMainWindow):
         )
         self._themed_buttons.append((term_btn, "close", "warning"))
         term_btn.clicked.connect(self._terminate_selected_processes)
+        term_btn.setVisible(False)
+        self.proc_term_btn = term_btn
 
         controls.addWidget(self.proc_search, 1)
         controls.addWidget(self.proc_class_filter)
@@ -1050,6 +1054,7 @@ class RamReviveMainWindow(QMainWindow):
         self.proc_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.proc_table.setShowGrid(False)
         self.proc_table.doubleClicked.connect(self._inspect_selected_process)
+        self.proc_table.itemSelectionChanged.connect(self._on_proc_selection_changed)
         hv = self.proc_table.horizontalHeader()
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for col in (1, 2, 3, 4, 5):
@@ -2119,39 +2124,51 @@ class RamReviveMainWindow(QMainWindow):
                 self.app_table.setItem(row, 2, QTableWidgetItem(f"{grp['cpu']:.1f}%"))
                 self.app_table.setItem(row, 3, QTableWidgetItem(str(grp["process_count"])))
 
+                is_prot = bool(grp.get("protected", False))
                 actions_w = QWidget()
-                actions_w.setMinimumWidth(160)
+                actions_w.setMinimumWidth(140)
                 act_l = QHBoxLayout(actions_w)
                 act_l.setContentsMargins(4, 2, 4, 2)
                 act_l.setSpacing(5)
+                if is_prot:
+                    prot_lbl = QLabel("OS Protected")
+                    prot_lbl.setStyleSheet(
+                        f"color: {p['success']}; font-size: 11px; font-weight: 600;"
+                    )
+                    act_l.addWidget(prot_lbl)
                 b_ana = create_icon_button("analyse", "Analyse memory", color=p["text_primary"], icon_size=15)
                 b_ana.clicked.connect(lambda _=False, g=grp: self._analyse_single_app_group(g))
-                b_trim = create_icon_button(
-                    "trim",
-                    "Free unused memory",
-                    color=p["accent"] if grp.get("safe_for_trim") else p["text_muted"],
-                    object_name="IconPrimaryBtn" if grp.get("safe_for_trim") else "IconBtn",
-                    icon_size=15,
-                )
-                b_trim.setEnabled(bool(grp.get("safe_for_trim", False)))
-                b_trim.clicked.connect(lambda _=False, g=grp: self._clear_memory_single_app(g))
-                b_cls = create_icon_button(
-                    "close",
-                    "Close app",
-                    color=p["warning"] if grp.get("safe_for_close") else p["text_muted"],
-                    object_name="IconWarnBtn" if grp.get("safe_for_close") else "IconBtn",
-                    icon_size=15,
-                )
-                b_cls.setEnabled(bool(grp.get("safe_for_close", False)))
-                b_cls.clicked.connect(lambda _=False, g=grp: self._close_single_app(g))
+                act_l.addWidget(b_ana)
+                if bool(grp.get("safe_for_trim", False)) and not is_prot:
+                    b_trim = create_icon_button(
+                        "trim",
+                        "Free unused memory",
+                        color=p["accent"],
+                        object_name="IconPrimaryBtn",
+                        icon_size=15,
+                    )
+                    b_trim.clicked.connect(lambda _=False, g=grp: self._clear_memory_single_app(g))
+                    act_l.addWidget(b_trim)
+                if bool(grp.get("safe_for_close", False)) and not is_prot:
+                    b_cls = create_icon_button(
+                        "close",
+                        "Close app",
+                        color=p["warning"],
+                        object_name="IconWarnBtn",
+                        icon_size=15,
+                    )
+                    b_cls.clicked.connect(lambda _=False, g=grp: self._close_single_app(g))
+                    act_l.addWidget(b_cls)
                 b_det = create_icon_button("info", "View details", color=p["text_secondary"], icon_size=15)
                 b_det.clicked.connect(lambda _=False, g=grp: self._inspect_app_group_details(g))
-                act_l.addWidget(b_ana)
-                act_l.addWidget(b_trim)
-                act_l.addWidget(b_cls)
                 act_l.addWidget(b_det)
                 self.app_table.setCellWidget(row, 4, actions_w)
 
+        has_actionable = any(
+            not g.get("protected") and (g.get("safe_for_bulk_close") or g.get("safe_for_trim"))
+            for g in apps
+        )
+        self.app_bulk_card.setVisible(has_actionable)
         self._update_app_selection_summary(apps)
 
     def _on_app_selection_changed(self, group_key: str, checked: bool) -> None:
@@ -2372,6 +2389,11 @@ class RamReviveMainWindow(QMainWindow):
                 self.bg_table.setItem(row, 3, QTableWidgetItem(str(g.get("process_count", 1))))
                 self.bg_table.setItem(row, 4, QTableWidgetItem(g["classification"]))
 
+        has_actionable = any(
+            not g.get("protected") and (g.get("safe_for_bulk_close") or g.get("safe_for_trim"))
+            for g in items
+        )
+        self.bg_bulk_card.setVisible(has_actionable)
         self._update_bg_selection_summary(items)
 
     def _on_bg_selection_changed(self, group_key: str, checked: bool) -> None:
@@ -2672,8 +2694,23 @@ class RamReviveMainWindow(QMainWindow):
             self.proc_table.setItem(row, 2, QTableWidgetItem(f"{p['ram_mb']:,.1f} MB"))
             self.proc_table.setItem(row, 3, QTableWidgetItem(f"{p['cpu']:.1f}%"))
             self.proc_table.setItem(row, 4, QTableWidgetItem(p["classification"]))
-            self.proc_table.setItem(row, 5, QTableWidgetItem("Protected" if p.get("protected") else "Standard"))
+            safety_txt = "OS Protected" if p.get("protected") else ("Eligible" if p.get("safe_for_close") else "Review")
+            self.proc_table.setItem(row, 5, QTableWidgetItem(safety_txt))
         self.proc_table.setUpdatesEnabled(True)
+        self._on_proc_selection_changed()
+
+    def _on_proc_selection_changed(self) -> None:
+        if not self._page_built[3]:
+            return
+        rows = sorted({idx.row() for idx in self.proc_table.selectedIndexes()})
+        has_closable = False
+        for row in rows:
+            item = self.proc_table.item(row, 0)
+            p = item.data(Qt.ItemDataRole.UserRole) if item else None
+            if p and not p.get("protected") and p.get("safe_for_close"):
+                has_closable = True
+                break
+        self.proc_term_btn.setVisible(has_closable)
 
     def _inspect_selected_process(self) -> None:
         row = self.proc_table.currentRow()
@@ -3000,7 +3037,12 @@ class RamReviveMainWindow(QMainWindow):
 
         self.scored_table.setRowCount(len(scored))
         for row, item in enumerate(scored):
-            self.scored_table.setItem(row, 0, QTableWidgetItem(f"{item.get('score', 0.0):.0f}"))
+            is_prot = bool(item.get("protected")) or not bool(item.get("actionable", True))
+            score_txt = "OS Protected" if is_prot else f"{item.get('score', 0.0):.0f}"
+            score_item = QTableWidgetItem(score_txt)
+            if is_prot:
+                score_item.setForeground(QColor(p["success"]))
+            self.scored_table.setItem(row, 0, score_item)
             self.scored_table.setItem(row, 1, QTableWidgetItem(str(item["name"])))
             self.scored_table.setItem(row, 2, QTableWidgetItem(f"{item['ram_mb']:,.1f} MB"))
             self.scored_table.setItem(row, 3, QTableWidgetItem(f"{item.get('growth_mb', 0.0):+.1f} MB"))

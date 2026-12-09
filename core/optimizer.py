@@ -95,11 +95,15 @@ class SafeOptimizer:
 
         candidates: list[OptimizationCandidate] = []
         excluded_protected_count = 0
+        protected_os_mb = 0.0
+        actionable_mb = 0.0
 
         for proc in scored:
             if proc.get("protected"):
                 excluded_protected_count += 1
+                protected_os_mb += float(proc.get("ram_mb", 0.0))
                 continue
+            actionable_mb += float(proc.get("ram_mb", 0.0))
             if proc.get("ram_mb", 0.0) < min_working_set_mb:
                 continue
 
@@ -129,6 +133,8 @@ class SafeOptimizer:
             "initial_stats": initial_stats,
             "candidates": candidates,
             "excluded_protected_count": excluded_protected_count,
+            "protected_os_mb": round(protected_os_mb, 1),
+            "actionable_mb": round(actionable_mb, 1),
             "access_denied_count": proc_result.get("access_denied_count", 0),
         }
 

@@ -114,10 +114,11 @@ class MemoryAnalyzer:
             p_raw = ((priv_mb if priv_mb > 0 else ram_mb) / (total_ram_mb * 0.12)) * 100.0
             p_score = min(100.0, p_raw * sys_pressure_factor)
 
+            is_protected = bool(proc.get("protected"))
             # B: Background / browser / non-protected weight
             category = proc.get("classification") or proc.get("category", "")
             name_l = str(proc.get("name", "")).lower()
-            if proc.get("protected"):
+            if is_protected:
                 b_score = 0.0
             elif category in ("Background User Application", "Startup Application", "Background / Service"):
                 b_score = 90.0
@@ -128,13 +129,21 @@ class MemoryAnalyzer:
             else:
                 b_score = 30.0
 
-            total_score = round(0.4 * m_score + 0.3 * g_score + 0.2 * p_score + 0.1 * b_score, 1)
+            total_score = (
+                0.0
+                if is_protected
+                else round(0.4 * m_score + 0.3 * g_score + 0.2 * p_score + 0.1 * b_score, 1)
+            )
             enriched = dict(proc)
             enriched["score"] = total_score
+            enriched["actionable"] = not is_protected
             enriched["growth_mb"] = round(growth_mb, 1)
             scored.append(enriched)
 
-        scored.sort(key=lambda item: item["score"], reverse=True)
+        scored.sort(
+            key=lambda item: (item["actionable"], item["score"], float(item.get("ram_mb", 0.0))),
+            reverse=True,
+        )
         return scored
 
     def analyze(
@@ -149,6 +158,19 @@ class MemoryAnalyzer:
     ) -> dict[str, Any]:
         self.record_observation(stats, processes)
         scored_processes = self.score_candidates(stats, processes)
+        actionable_procs = [p for p in scored_processes if not p.get("protected")]
+        os_protected_procs = [p for p in scored_processes if p.get("protected")]
+        windows_os_procs = [
+            p
+            for p in os_protected_procs
+            if (p.get("classification") or p.get("category"))
+            in ("Windows System", "Windows Service", "Security Application")
+        ]
+        actionable_mb = sum(float(p.get("ram_mb", 0.0)) for p in actionable_procs)
+        os_mb = sum(float(p.get("ram_mb", 0.0)) for p in windows_os_procs)
+        os_dominant = bool(windows_os_procs) and (os_mb > actionable_mb or not actionable_procs)
+        top_actionable = actionable_procs[0]["name"] if actionable_procs else "Windows OS (Protected)"
+        top_os = windows_os_procs[0]["name"] if windows_os_procs else "Windows OS"
 
         findings: list[AnalysisFinding] = []
         total_bytes = max(1, int(stats.get("total", 1)))
@@ -178,14 +200,23 @@ class MemoryAnalyzer:
                     title="Critical Physical RAM Utilization" if sustained_critical else "Spike in RAM Utilization",
                     category="Physical Memory",
                     explanation=(
-                        "RAM usage stayed above your critical alert level across several checks, "
-                        "leaving very little free headroom for active apps."
-                        if sustained_critical
-                        else "RAM crossed the critical alert level in the latest check. Keep monitoring to see if it stays high."
+                        "Most active memory is currently held by Windows OS and protected system components. "
+                        "RamRevive cannot close OS processes safely."
+                        if os_dominant
+                        else (
+                            "RAM usage stayed above your critical alert level across several checks, "
+                            "leaving very little free headroom for active apps."
+                            if sustained_critical
+                            else "RAM crossed the critical alert level in the latest check. Keep monitoring to see if it stays high."
+                        )
                     ),
-                    affected_process=scored_processes[0]["name"] if scored_processes else "System-wide",
+                    affected_process=f"Windows OS ({top_os})" if os_dominant else top_actionable,
                     measured_evidence=f"RAM usage {ram_pct:.1f}% ({avail_gb:.2f} GB available of {total_gb:.2f} GB)",
-                    recommended_action="Inspect the top memory-consuming applications and close unneeded user apps or tabs.",
+                    recommended_action=(
+                        "Close any unneeded user apps or restart Windows if system memory remains tight."
+                        if os_dominant
+                        else "Inspect the top memory-consuming applications and close unneeded user apps or tabs."
+                    ),
                     confidence="High" if sustained_critical else "Medium",
                 )
             )
@@ -195,11 +226,39 @@ class MemoryAnalyzer:
                     severity="warning",
                     title="Elevated RAM Utilization" if sustained_warning else "Moderate RAM Spike",
                     category="Physical Memory",
-                    explanation="Physical memory usage exceeds the configured warning threshold.",
-                    affected_process=scored_processes[0]["name"] if scored_processes else "System-wide",
+                    explanation=(
+                        "Physical memory usage exceeds the configured warning threshold, with most active memory "
+                        "allocated to protected Windows OS processes."
+                        if os_dominant
+                        else "Physical memory usage exceeds the configured warning threshold."
+                    ),
+                    affected_process=f"Windows OS ({top_os})" if os_dominant else top_actionable,
                     measured_evidence=f"RAM usage {ram_pct:.1f}% (threshold {self.warning_threshold:.0f}%)",
-                    recommended_action="Review top consumer processes; Windows caching remains normal if available RAM stays healthy.",
+                    recommended_action=(
+                        "Windows manages OS memory automatically; only non-protected user apps should be closed."
+                        if os_dominant
+                        else "Review top consumer processes; Windows caching remains normal if available RAM stays healthy."
+                    ),
                     confidence="High" if sustained_warning else "Medium",
+                )
+            )
+
+        if os_dominant and (ram_pct >= self.warning_threshold or avail_ratio <= 0.15):
+            findings.append(
+                AnalysisFinding(
+                    severity="info",
+                    title="Memory Primarily Used by Windows OS",
+                    category="System Allocation",
+                    explanation=(
+                        "Protected Windows system processes, services, and security components currently account for "
+                        "more RAM than user applications. RamRevive excludes these protected components and does not close them."
+                    ),
+                    affected_process=f"Windows OS ({top_os})",
+                    measured_evidence=f"OS/protected: {os_mb:,.0f} MB across {len(windows_os_procs)} processes vs user apps: {actionable_mb:,.0f} MB",
+                    recommended_action=(
+                        "No forced cleanup recommended for OS items; close optional user apps or review Startup apps if needed."
+                    ),
+                    confidence="High",
                 )
             )
 
@@ -215,7 +274,11 @@ class MemoryAnalyzer:
                     ),
                     affected_process="System-wide",
                     measured_evidence=f"Available: {avail_gb:.2f} GB ({avail_ratio * 100:.1f}% of {total_gb:.2f} GB)",
-                    recommended_action="Close heavy unused apps or free unused memory on high-RAM apps.",
+                    recommended_action=(
+                        "Protected Windows processes cannot be closed; close remaining heavy user apps if open."
+                        if not actionable_procs
+                        else "Close heavy unused apps or free unused memory on high-RAM apps."
+                    ),
                     confidence="High",
                 )
             )
@@ -230,9 +293,11 @@ class MemoryAnalyzer:
                         "Low free RAM paired with high virtual memory usage means Windows is under real memory load, "
                         "not just holding fast disk cache."
                     ),
-                    affected_process=scored_processes[0]["name"] if scored_processes else "System-wide",
+                    affected_process=top_actionable if actionable_procs else f"Windows OS ({top_os})",
                     measured_evidence=f"Commit utilization: {commit_pct:.1f}%, Page-file usage: {swap_pct:.1f}%",
-                    recommended_action="Close memory-heavy applications; avoid disabling the Windows page file.",
+                    recommended_action=(
+                        "Close memory-heavy user applications where possible; avoid disabling the Windows page file."
+                    ),
                     confidence="High",
                 )
             )
@@ -329,8 +394,8 @@ class MemoryAnalyzer:
                 )
             )
 
-        # 6. Sustained growth / potential memory leak detection (requires >= 4 observations!)
-        for proc in scored_processes[:25]:
+        # 6. Sustained growth / potential memory leak detection (requires >= 4 observations; exclude OS-protected)
+        for proc in actionable_procs[:25]:
             key = (int(proc["pid"]), float(proc.get("create_time", 0.0)))
             hist = list(self._proc_history.get(key, []))
             if len(hist) >= 4:

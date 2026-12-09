@@ -290,3 +290,30 @@ def test_startup_enumeration_and_history_logging(tmp_path: Path) -> None:
     rows = db.get_startup_history()
     assert len(rows) == 1
     assert rows[0]["entry_name"] == "DemoUpdater"
+
+
+def test_analyzer_handles_os_dominant_memory_without_targeting_os() -> None:
+    analyzer = MemoryAnalyzer(warning_threshold=80, critical_threshold=90)
+    stats = _make_stats(total_gb=16.0, used_pct=86.0)
+    procs = [
+        _make_proc(4, "System", 4200.0, category="Windows System", protected=True),
+        _make_proc(500, "dwm.exe", 900.0, category="Windows System", protected=True),
+        _make_proc(3001, "notepad.exe", 60.0, category="User Application", protected=False),
+    ]
+
+    result = {}
+    for growth in (4200.0, 4280.0, 4360.0, 4440.0):
+        procs[0]["ram_mb"] = growth
+        result = analyzer.analyze(stats, procs)
+
+    scored = result["scored_processes"]
+    sys_item = next(p for p in scored if p["name"] == "System")
+    user_item = next(p for p in scored if p["name"] == "notepad.exe")
+    assert sys_item["score"] == 0.0
+    assert sys_item["actionable"] is False
+    assert user_item["actionable"] is True
+    assert scored[0]["name"] == "notepad.exe"
+
+    titles = [f.title for f in result["findings"]]
+    assert "Memory Primarily Used by Windows OS" in titles
+    assert not any(f.category == "Potential Memory Leak" and "System" in f.title for f in result["findings"])

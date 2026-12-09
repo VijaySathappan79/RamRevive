@@ -350,3 +350,139 @@ def test_splash_screen_and_dual_icons(tmp_path: Path) -> None:
         assert not win.windowIcon().isNull()
         win._quit_application()
         app.processEvents()
+
+
+def test_os_protected_items_omit_kill_and_clean_controls(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    icon_cache = IconCache()
+    os_grp = {
+        "group_key": "os:svchost",
+        "app_name": "Windows Service Host",
+        "process_name": "svchost.exe",
+        "primary_pid": 880,
+        "pids": [880],
+        "create_times": {880: 100.0},
+        "process_count": 1,
+        "ram_mb": 950.0,
+        "private_mb": 720.0,
+        "cpu": 1.2,
+        "status": "running",
+        "exe": r"C:\Windows\System32\svchost.exe",
+        "publisher": "Microsoft Windows",
+        "classification": "Windows Service",
+        "protected": True,
+        "safe_for_trim": False,
+        "safe_for_close": False,
+        "safe_for_bulk_close": False,
+        "safety_label": "Protected (OS Service)",
+        "safety_reason": "Protected Windows service",
+        "subprocesses": [
+            {
+                "name": "svchost.exe",
+                "pid": 880,
+                "ppid": 4,
+                "ram_mb": 950.0,
+                "threads": 22,
+                "handles": 510,
+                "create_time": 100.0,
+            }
+        ],
+    }
+
+    card = AppCardWidget(os_grp, icon_cache, show_details_btn=True)
+    assert card.checkbox.isHidden()
+    assert card.trim_btn is None
+    assert card.close_btn is None
+
+    det_dlg = ProcessDetailsDialog(
+        os_grp,
+        [],
+        icon_cache=icon_cache,
+        subprocesses=os_grp["subprocesses"],
+    )
+    assert det_dlg.trim_btn is None
+    assert det_dlg.close_proc_btn is None
+    assert det_dlg.force_btn is None
+
+    empty_plan = {
+        "initial_stats": {
+            "total": 16 * 1024 ** 3,
+            "available": 2 * 1024 ** 3,
+            "percent": 87.5,
+        },
+        "candidates": [],
+        "excluded_protected_count": 42,
+        "protected_os_mb": 8400.0,
+        "actionable_mb": 0.0,
+    }
+    opt_dlg = SafeOptimizationDialog(empty_plan)
+    assert opt_dlg.table.isHidden()
+
+    shutil.copy(Path("d:/RamRevive/config.json"), tmp_path / "config.json")
+    (tmp_path / "assets").mkdir(exist_ok=True)
+    shutil.copy(Path("d:/RamRevive/assets/icon.ico"), tmp_path / "assets" / "icon.ico")
+    os_proc = {
+        "pid": 880,
+        "ppid": 4,
+        "name": "svchost.exe",
+        "app_name": "Windows Service Host",
+        "publisher": "Microsoft Windows",
+        "ram_mb": 950.0,
+        "private_mb": 720.0,
+        "cpu": 1.2,
+        "status": "running",
+        "exe": r"C:\Windows\System32\svchost.exe",
+        "create_time": 100.0,
+        "threads": 22,
+        "handles": 510,
+        "has_window": False,
+        "is_startup": False,
+        "classification": "Windows Service",
+        "category": "Windows Service",
+        "protected": True,
+        "safe_for_trim": False,
+        "safe_for_close": False,
+        "safe_for_bulk_close": False,
+        "safety_label": "Protected (OS Service)",
+        "safety_reason": "Protected Windows service",
+        "access_denied": False,
+    }
+    user_proc = {
+        **os_proc,
+        "pid": 3005,
+        "name": "notepad.exe",
+        "app_name": "Notepad",
+        "publisher": "Microsoft Corporation",
+        "ram_mb": 90.0,
+        "private_mb": 65.0,
+        "classification": "User Application",
+        "category": "User Application",
+        "protected": False,
+        "safe_for_trim": True,
+        "safe_for_close": True,
+        "safe_for_bulk_close": True,
+        "safety_label": "Eligible (User App)",
+        "safety_reason": "Eligible",
+    }
+    with (
+        patch("ui.dashboard.get_memory_stats", return_value={
+            "total": 16 * 1024 ** 3, "available": 8 * 1024 ** 3, "used": 8 * 1024 ** 3,
+            "free": 8 * 1024 ** 3, "percent": 50.0, "cached": 1024 ** 3,
+            "commit_used": 9 * 1024 ** 3, "commit_limit": 20 * 1024 ** 3, "commit_percent": 45.0,
+            "swap_total": 4 * 1024 ** 3, "swap_used": 1024 ** 3, "swap_percent": 25.0,
+            "cpu": 10.0, "process_count": 2, "uptime_seconds": 3600, "timestamp": 1.0,
+        }),
+        patch("ui.dashboard.RamReviveMainWindow._refresh_processes_async"),
+    ):
+        win = RamReviveMainWindow(base_dir=tmp_path)
+        win._switch_page(3)
+        win._update_process_caches({"processes": [os_proc, user_proc], "total_count": 2, "access_denied_count": 0})
+        win.proc_table.selectRow(0)
+        app.processEvents()
+        assert win.proc_term_btn.isHidden()
+        win.proc_table.selectRow(1)
+        app.processEvents()
+        assert not win.proc_term_btn.isHidden()
+
+        win._quit_application()
+        app.processEvents()
