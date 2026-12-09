@@ -25,7 +25,49 @@ EXCLUDED_MODULES: tuple[str, ...] = (
     "PySide6.QtQml",
     "PySide6.QtMultimedia",
     "PySide6.Qt3DCore",
+    "PySide6.QtPdf",
+    "PySide6.QtVirtualKeyboard",
+    "PySide6.QtOpenGL",
+    "PySide6.QtSql",
+    "PySide6.QtTest",
 )
+
+
+def write_version_file(target_path: Path) -> Path:
+    """Generate a PyInstaller VSVersionInfo resource file for RamRevive.exe."""
+    content = """VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 2, 0, 0),
+    prodvers=(1, 2, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '040904B0',
+        [
+          StringStruct('CompanyName', 'RamRevive'),
+          StringStruct('FileDescription', 'RamRevive - Windows Memory Optimizer'),
+          StringStruct('FileVersion', '1.2.0.0'),
+          StringStruct('InternalName', 'RamRevive'),
+          StringStruct('LegalCopyright', 'RamRevive Open Source'),
+          StringStruct('OriginalFilename', 'RamRevive.exe'),
+          StringStruct('ProductName', 'RamRevive'),
+          StringStruct('ProductVersion', '1.2.0.0'),
+        ]
+      )
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"""
+    target_path.write_text(content, encoding="utf-8")
+    return target_path
 
 
 def resolve_python_executable() -> Path:
@@ -44,7 +86,12 @@ def resolve_exe_icon_path() -> Path:
     return ROOT_DIR / "assets" / "icon.ico"
 
 
-def build_pyinstaller_command(python_exe: Path, mode: str = "onefile", clean: bool = True) -> list[str]:
+def build_pyinstaller_command(
+    python_exe: Path,
+    mode: str = "onefile",
+    clean: bool = True,
+    version_file: Path | None = None,
+) -> list[str]:
     """Build the PyInstaller CLI argument list for RamRevive."""
     if mode not in ("onefile", "onedir"):
         raise ValueError(f"Unsupported build mode: {mode}")
@@ -68,6 +115,8 @@ def build_pyinstaller_command(python_exe: Path, mode: str = "onefile", clean: bo
     icon_path = resolve_exe_icon_path()
     if icon_path.exists():
         cmd.extend(["--icon", str(icon_path)])
+    if version_file is not None and version_file.exists():
+        cmd.extend(["--version-file", str(version_file)])
     if clean:
         cmd.append("--clean")
     cmd.append(str(ROOT_DIR / "main.py"))
@@ -79,9 +128,9 @@ def clean_build_artifacts() -> None:
     for target in (ROOT_DIR / "build", ROOT_DIR / "dist"):
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
-    spec_file = ROOT_DIR / "RamRevive.spec"
-    if spec_file.exists():
-        spec_file.unlink(missing_ok=True)
+    for file_target in (ROOT_DIR / "RamRevive.spec", ROOT_DIR / "version_info.txt"):
+        if file_target.exists():
+            file_target.unlink(missing_ok=True)
 
 
 def check_pyinstaller_available(python_exe: Path) -> bool:
@@ -112,7 +161,10 @@ def build_executable(
     if clean:
         clean_build_artifacts()
 
-    cmd = build_pyinstaller_command(python_exe, mode=mode, clean=clean)
+    version_file = write_version_file(ROOT_DIR / "version_info.txt")
+    cmd = build_pyinstaller_command(
+        python_exe, mode=mode, clean=clean, version_file=version_file
+    )
     print(f"Building RamRevive ({mode}) using {python_exe}...")
     result = subprocess.run(cmd, cwd=str(ROOT_DIR), check=False)
     if result.returncode != 0:

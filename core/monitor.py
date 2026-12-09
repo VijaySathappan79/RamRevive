@@ -280,6 +280,68 @@ class ConfigManager:
         return self.save(dict(DEFAULT_CONFIG))
 
 
+_DB_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS memory_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME NOT NULL,
+    ram_used REAL NOT NULL,
+    ram_available REAL NOT NULL,
+    ram_percent REAL NOT NULL,
+    commit_used REAL NOT NULL,
+    pagefile_used REAL NOT NULL,
+    cpu_percent REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_history_ts ON memory_history(timestamp);
+
+CREATE TABLE IF NOT EXISTS optimization_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME NOT NULL,
+    action TEXT NOT NULL,
+    process_name TEXT,
+    pid INTEGER,
+    success BOOLEAN NOT NULL,
+    before_memory REAL NOT NULL,
+    after_memory REAL NOT NULL,
+    details TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_optimization_history_ts ON optimization_history(timestamp);
+
+CREATE TABLE IF NOT EXISTS process_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME NOT NULL,
+    process_name TEXT NOT NULL,
+    pid INTEGER NOT NULL,
+    working_set REAL NOT NULL,
+    private_bytes REAL NOT NULL,
+    cpu_percent REAL NOT NULL,
+    classification TEXT DEFAULT 'Unknown'
+);
+CREATE INDEX IF NOT EXISTS idx_process_history_ts ON process_history(timestamp);
+CREATE INDEX IF NOT EXISTS idx_process_history_name ON process_history(process_name, pid);
+
+CREATE TABLE IF NOT EXISTS startup_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME NOT NULL,
+    entry_name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    action TEXT NOT NULL,
+    success BOOLEAN NOT NULL,
+    details TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_startup_history_ts ON startup_history(timestamp);
+
+CREATE TABLE IF NOT EXISTS analysis_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME NOT NULL,
+    health_status TEXT NOT NULL,
+    findings_count INTEGER NOT NULL,
+    top_process TEXT,
+    summary TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_analysis_history_ts ON analysis_history(timestamp);
+"""
+
+
 class DatabaseManager:
     """Thread-safe SQLite persistence for memory, optimization, and process history."""
 
@@ -290,6 +352,7 @@ class DatabaseManager:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         try:
             conn.row_factory = sqlite3.Row
@@ -302,11 +365,26 @@ class DatabaseManager:
             conn.close()
             raise
 
+    @staticmethod
+    def _apply_schema(conn: sqlite3.Connection) -> None:
+        conn.executescript(_DB_SCHEMA_SQL)
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(process_history)").fetchall()
+        }
+        if "classification" not in cols:
+            conn.execute(
+                "ALTER TABLE process_history ADD COLUMN classification TEXT DEFAULT 'Unknown'"
+            )
+
     @contextmanager
     def _session(self) -> Iterator[sqlite3.Connection]:
+        existed = self.db_path.exists()
         conn = self._connect()
         try:
             with conn:
+                if not existed:
+                    self._apply_schema(conn)
                 yield conn
         finally:
             conn.close()
@@ -317,82 +395,7 @@ class DatabaseManager:
             try:
                 conn = self._connect()
                 with conn:
-                    conn.executescript(
-                        """
-                        CREATE TABLE IF NOT EXISTS memory_history (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            timestamp DATETIME NOT NULL,
-                            ram_used REAL NOT NULL,
-                            ram_available REAL NOT NULL,
-                            ram_percent REAL NOT NULL,
-                            commit_used REAL NOT NULL,
-                            pagefile_used REAL NOT NULL,
-                            cpu_percent REAL NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS idx_memory_history_ts
-                            ON memory_history(timestamp);
-
-                        CREATE TABLE IF NOT EXISTS optimization_history (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            timestamp DATETIME NOT NULL,
-                            action TEXT NOT NULL,
-                            process_name TEXT,
-                            pid INTEGER,
-                            success BOOLEAN NOT NULL,
-                            before_memory REAL NOT NULL,
-                            after_memory REAL NOT NULL,
-                            details TEXT
-                        );
-                        CREATE INDEX IF NOT EXISTS idx_optimization_history_ts
-                            ON optimization_history(timestamp);
-
-                        CREATE TABLE IF NOT EXISTS process_history (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            timestamp DATETIME NOT NULL,
-                            process_name TEXT NOT NULL,
-                            pid INTEGER NOT NULL,
-                            working_set REAL NOT NULL,
-                            private_bytes REAL NOT NULL,
-                            cpu_percent REAL NOT NULL,
-                            classification TEXT DEFAULT 'Unknown'
-                        );
-                        CREATE INDEX IF NOT EXISTS idx_process_history_ts
-                            ON process_history(timestamp);
-                        CREATE INDEX IF NOT EXISTS idx_process_history_name
-                            ON process_history(process_name, pid);
-
-                        CREATE TABLE IF NOT EXISTS startup_history (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            timestamp DATETIME NOT NULL,
-                            entry_name TEXT NOT NULL,
-                            source TEXT NOT NULL,
-                            action TEXT NOT NULL,
-                            success BOOLEAN NOT NULL,
-                            details TEXT
-                        );
-                        CREATE INDEX IF NOT EXISTS idx_startup_history_ts
-                            ON startup_history(timestamp);
-
-                        CREATE TABLE IF NOT EXISTS analysis_history (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            timestamp DATETIME NOT NULL,
-                            health_status TEXT NOT NULL,
-                            findings_count INTEGER NOT NULL,
-                            top_process TEXT,
-                            summary TEXT
-                        );
-                        CREATE INDEX IF NOT EXISTS idx_analysis_history_ts
-                            ON analysis_history(timestamp);
-                        """
-                    )
-                    cols = {
-                        row["name"]
-                        for row in conn.execute("PRAGMA table_info(process_history)").fetchall()
-                    }
-                    if "classification" not in cols:
-                        conn.execute(
-                            "ALTER TABLE process_history ADD COLUMN classification TEXT DEFAULT 'Unknown'"
-                        )
+                    self._apply_schema(conn)
             except sqlite3.DatabaseError as exc:
                 logger.error("SQLite initialization error (%s); attempting recovery.", exc)
                 if conn is not None:
@@ -414,58 +417,7 @@ class DatabaseManager:
         conn = self._connect()
         try:
             with conn:
-                conn.executescript(
-                    """
-                    CREATE TABLE IF NOT EXISTS memory_history (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp DATETIME NOT NULL,
-                        ram_used REAL NOT NULL,
-                        ram_available REAL NOT NULL,
-                        ram_percent REAL NOT NULL,
-                        commit_used REAL NOT NULL,
-                        pagefile_used REAL NOT NULL,
-                        cpu_percent REAL NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS optimization_history (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp DATETIME NOT NULL,
-                        action TEXT NOT NULL,
-                        process_name TEXT,
-                        pid INTEGER,
-                        success BOOLEAN NOT NULL,
-                        before_memory REAL NOT NULL,
-                        after_memory REAL NOT NULL,
-                        details TEXT
-                    );
-                    CREATE TABLE IF NOT EXISTS process_history (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp DATETIME NOT NULL,
-                        process_name TEXT NOT NULL,
-                        pid INTEGER NOT NULL,
-                        working_set REAL NOT NULL,
-                        private_bytes REAL NOT NULL,
-                        cpu_percent REAL NOT NULL,
-                        classification TEXT DEFAULT 'Unknown'
-                    );
-                    CREATE TABLE IF NOT EXISTS startup_history (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp DATETIME NOT NULL,
-                        entry_name TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        action TEXT NOT NULL,
-                        success BOOLEAN NOT NULL,
-                        details TEXT
-                    );
-                    CREATE TABLE IF NOT EXISTS analysis_history (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp DATETIME NOT NULL,
-                        health_status TEXT NOT NULL,
-                        findings_count INTEGER NOT NULL,
-                        top_process TEXT,
-                        summary TEXT
-                    );
-                    """
-                )
+                self._apply_schema(conn)
         finally:
             conn.close()
 

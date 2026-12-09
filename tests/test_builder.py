@@ -20,6 +20,7 @@ def test_build_pyinstaller_command_modes() -> None:
     assert any("taskbar.ico" in arg for arg in cmd_onefile)
     assert "--exclude-module" in cmd_onefile
     assert "matplotlib" in cmd_onefile
+    assert "PySide6.QtPdf" in cmd_onefile
 
     cmd_onedir = build_exe.build_pyinstaller_command(py, mode="onedir", clean=False)
     assert "--onedir" in cmd_onedir

@@ -178,3 +178,22 @@ def test_process_trend_per_pid_and_grouped_aggregation(tmp_path: Path) -> None:
     assert len(pid_trend) == 2
     assert pid_trend[0]["working_set"] == 200.0
     assert pid_trend[1]["working_set"] == 210.0
+
+
+def test_database_self_heals_if_deleted_externally(tmp_path: Path) -> None:
+    db_file = tmp_path / "self_heal.db"
+    db = DatabaseManager(db_file)
+    db_file.unlink()
+    db.record_memory_sample(
+        {
+            "timestamp": "2026-12-10T01:00:00",
+            "used": 8 * 1024 ** 3,
+            "available": 8 * 1024 ** 3,
+            "percent": 50.0,
+            "commit_used": 9 * 1024 ** 3,
+            "swap_used": 1024 ** 3,
+            "cpu": 5.0,
+        }
+    )
+    rows = db.get_memory_history(hours=24 * 365)
+    assert len(rows) == 1
