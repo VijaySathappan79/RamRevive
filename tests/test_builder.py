@@ -72,16 +72,64 @@ def test_msix_manifest_logos_and_staging(tmp_path: Path) -> None:
     pub_disp = root.find(f"{base_ns}Properties/{base_ns}PublisherDisplayName")
     assert pub_disp is not None and pub_disp.text == "Test Publisher"
 
-    for logo_name in ("StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png", "Wide310x150Logo.png"):
+    for logo_name in (
+        "StoreLogo.png",
+        "StoreLogo.scale-200.png",
+        "Square44x44Logo.png",
+        "Square44x44Logo.scale-200.png",
+        "Square44x44Logo.targetsize-48_altform-unplated.png",
+        "Square44x44Logo.targetsize-256_altform-unplated.png",
+        "Square150x150Logo.png",
+        "Square150x150Logo.scale-200.png",
+        "Wide310x150Logo.png",
+        "Wide310x150Logo.scale-200.png",
+    ):
         logo_file = out / "Assets" / logo_name
         assert logo_file.is_file() and logo_file.stat().st_size > 100
+
+    # Add required _internal runtime assets so validate_msix_staging can check full layout
+    internal_assets = out / "_internal" / "assets"
+    internal_assets.mkdir(parents=True, exist_ok=True)
+    (out / "_internal" / "config.json").write_text("{}", encoding="utf-8")
+    (internal_assets / "icon.ico").write_bytes((build_exe.ROOT_DIR / "assets" / "icon.ico").read_bytes())
+    (internal_assets / "taskbar.ico").write_bytes((build_exe.ROOT_DIR / "assets" / "taskbar.ico").read_bytes())
+
+    info = build_msix.validate_msix_staging(out)
+    assert info["name"] == "TestPub.RamRevive"
+    assert info["architecture"] == "x64"
+
+    # Reject placeholder publisher
+    build_msix.render_manifest(
+        template_path=build_exe.ROOT_DIR / "AppxManifest.xml",
+        dest_path=out / "AppxManifest.xml",
+        publisher="CN=00000000-0000-0000-0000-000000000000",
+    )
+    with pytest.raises(ValueError, match="placeholder Identity Publisher"):
+        build_msix.validate_msix_staging(out)
+
+    # Verify .msixupload zip creation
+    dummy_msix = tmp_path / "RamRevive_1.2.0.1_x64.msix"
+    dummy_msix.write_bytes(b"MSIXDATA")
+    upload_file = build_msix.create_msixupload(dummy_msix)
+    assert upload_file.is_file() and upload_file.suffix == ".msixupload"
+
+    # Verify resolve_writable_dir uses %LOCALAPPDATA%\RamRevive directly when MSIX-packaged
+    import main as main_mod
+
+    with (
+        patch("core.windows_api.is_msix_packaged", return_value=True),
+        patch.dict("os.environ", {"LOCALAPPDATA": str(tmp_path / "LocalApp")}),
+    ):
+        resolved_w = main_mod.resolve_writable_dir(tmp_path / "readonly_windowsapps")
+        assert resolved_w == tmp_path / "LocalApp" / "RamRevive"
+        assert (resolved_w / "data").is_dir()
 
     listing_logos = build_msix.export_store_listing_logos(
         build_exe.ROOT_DIR / "assets" / "icon.ico",
         out_dir=tmp_path / "listing_logos",
     )
     assert (tmp_path / "listing_logos" / "StoreLogo_300x300.png").is_file()
-    assert len(listing_logos) == 5
+    assert len(listing_logos) == 11
 
     from core.windows_api import is_msix_packaged
 

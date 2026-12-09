@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from build_exe import ROOT_DIR, build_executable, clean_build_artifacts
 
+_ZERO_GUID_RE = re.compile(r"^CN=0+(-0+){4}$", re.IGNORECASE)
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 
-def find_makeappx() -> Path | None:
-    """Locate Windows SDK makeappx.exe (preferring x64)."""
-    on_path = shutil.which("makeappx.exe")
+
+def _find_windows_sdk_tool(exe_name: str) -> Path | None:
+    """Locate a Windows SDK x64 tool (e.g., makeappx.exe, signtool.exe)."""
+    on_path = shutil.which(exe_name)
     if on_path:
         return Path(on_path)
 
@@ -25,10 +31,20 @@ def find_makeappx() -> Path | None:
 
     candidates: list[Path] = []
     for sdk_dir in sorted(kits_root.iterdir(), reverse=True):
-        candidate = sdk_dir / "x64" / "makeappx.exe"
+        candidate = sdk_dir / "x64" / exe_name
         if candidate.is_file():
             candidates.append(candidate)
     return candidates[0] if candidates else None
+
+
+def find_makeappx() -> Path | None:
+    """Locate Windows SDK makeappx.exe (preferring x64)."""
+    return _find_windows_sdk_tool("makeappx.exe")
+
+
+def find_signtool() -> Path | None:
+    """Locate Windows SDK signtool.exe (preferring x64)."""
+    return _find_windows_sdk_tool("signtool.exe")
 
 
 def render_manifest(
@@ -72,7 +88,7 @@ def render_manifest(
 
 
 def generate_store_logos(icon_path: Path, assets_out_dir: Path) -> list[Path]:
-    """Generate clean PNG Microsoft Store tile/logo assets from RamRevive's .ico icon."""
+    """Generate crisp base and HiDPI/unplated PNG Store tile assets from RamRevive's .ico icon."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication
@@ -82,15 +98,21 @@ def generate_store_logos(icon_path: Path, assets_out_dir: Path) -> list[Path]:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         QApplication([])
 
-    src_pix = QPixmap(str(icon_path)) if icon_path.exists() else QPixmap()
+    src_pix = QIcon(str(icon_path)).pixmap(512, 512) if icon_path.exists() else QPixmap()
     if src_pix.isNull() and icon_path.exists():
-        src_pix = QIcon(str(icon_path)).pixmap(256, 256)
+        src_pix = QPixmap(str(icon_path))
 
     specs: list[tuple[str, int, int, QColor]] = [
         ("StoreLogo.png", 50, 50, QColor(0, 0, 0, 0)),
+        ("StoreLogo.scale-200.png", 100, 100, QColor(0, 0, 0, 0)),
         ("Square44x44Logo.png", 44, 44, QColor(0, 0, 0, 0)),
+        ("Square44x44Logo.scale-200.png", 88, 88, QColor(0, 0, 0, 0)),
+        ("Square44x44Logo.targetsize-48_altform-unplated.png", 48, 48, QColor(0, 0, 0, 0)),
+        ("Square44x44Logo.targetsize-256_altform-unplated.png", 256, 256, QColor(0, 0, 0, 0)),
         ("Square150x150Logo.png", 150, 150, QColor(0, 0, 0, 0)),
+        ("Square150x150Logo.scale-200.png", 300, 300, QColor(0, 0, 0, 0)),
         ("Wide310x150Logo.png", 310, 150, QColor("#0A0C10")),
+        ("Wide310x150Logo.scale-200.png", 620, 300, QColor("#0A0C10")),
     ]
     written: list[Path] = []
     for filename, w, h, bg in specs:
@@ -116,6 +138,157 @@ def generate_store_logos(icon_path: Path, assets_out_dir: Path) -> list[Path]:
         canvas.save(str(out_file), "PNG")
         written.append(out_file)
     return written
+
+
+def _read_png_dimensions(png_path: Path) -> tuple[int, int]:
+    """Read (width, height) from a PNG IHDR chunk and verify PNG magic bytes."""
+    data = png_path.read_bytes()
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError(f"Invalid PNG header in asset: {png_path}")
+    return struct.unpack(">II", data[16:24])
+
+
+def validate_msix_staging(staging_dir: Path) -> dict[str, object]:
+    """Validate staged MSIX manifest, identity, assets, payload paths, and x64 binaries."""
+    manifest_path = staging_dir / "AppxManifest.xml"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing AppxManifest.xml in staging: {staging_dir}")
+
+    tree = ET.parse(manifest_path)
+    root = tree.getroot()
+    ns = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"
+    uap_ns = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"
+    rescap_ns = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities}"
+
+    ident = root.find(f"{ns}Identity")
+    if ident is None:
+        raise ValueError("AppxManifest.xml missing <Identity> element.")
+
+    name = (ident.get("Name") or "").strip()
+    publisher = (ident.get("Publisher") or "").strip()
+    version = (ident.get("Version") or "").strip()
+    arch = (ident.get("ProcessorArchitecture") or "").strip()
+
+    if not name or name.startswith("YOUR_") or name == "VijaySathappan79.RamRevive":
+        raise ValueError(f"Unregistered or placeholder Identity Name: {name!r}")
+    if not publisher.startswith("CN=") or _ZERO_GUID_RE.match(publisher):
+        raise ValueError(f"Invalid or placeholder Identity Publisher: {publisher!r}")
+    if not _VERSION_RE.match(version):
+        raise ValueError(f"Invalid 4-part MSIX Version: {version!r}")
+    if arch != "x64":
+        raise ValueError(f"Expected ProcessorArchitecture='x64', got {arch!r}")
+
+    pub_el = root.find(f"{ns}Properties/{ns}PublisherDisplayName")
+    pub_display = (pub_el.text or "").strip() if pub_el is not None else ""
+    if not pub_display:
+        raise ValueError("AppxManifest.xml missing <PublisherDisplayName>.")
+
+    tdf = root.find(f"{ns}Dependencies/{ns}TargetDeviceFamily")
+    if tdf is None or tdf.get("Name") != "Windows.Desktop":
+        raise ValueError("AppxManifest.xml must target Windows.Desktop.")
+
+    cap = root.find(f"{ns}Capabilities/{rescap_ns}Capability")
+    if cap is None or cap.get("Name") != "runFullTrust":
+        raise ValueError("AppxManifest.xml missing rescap:Capability Name='runFullTrust'.")
+
+    app_el = root.find(f"{ns}Applications/{ns}Application")
+    if app_el is None or app_el.get("EntryPoint") != "Windows.FullTrustApplication":
+        raise ValueError("Application must set EntryPoint='Windows.FullTrustApplication'.")
+    exe_rel = (app_el.get("Executable") or "RamRevive.exe").replace("\\", "/")
+    if not (staging_dir / exe_rel).is_file():
+        raise FileNotFoundError(f"Application executable missing from staging: {exe_rel}")
+
+    required_payload = [
+        staging_dir / "RamRevive.exe",
+        staging_dir / "_internal" / "config.json",
+        staging_dir / "_internal" / "assets" / "icon.ico",
+        staging_dir / "_internal" / "assets" / "taskbar.ico",
+    ]
+    for req_file in required_payload:
+        if not req_file.is_file():
+            raise FileNotFoundError(f"Required runtime file missing from MSIX staging: {req_file}")
+
+    expected_logo_dims = {
+        "Assets/StoreLogo.png": (50, 50),
+        "Assets/Square44x44Logo.png": (44, 44),
+        "Assets/Square150x150Logo.png": (150, 150),
+        "Assets/Wide310x150Logo.png": (310, 150),
+    }
+    logo_el = root.find(f"{ns}Properties/{ns}Logo")
+    ve_el = app_el.find(f"{uap_ns}VisualElements")
+    dt_el = ve_el.find(f"{uap_ns}DefaultTile") if ve_el is not None else None
+    referenced = [
+        logo_el.text.strip() if logo_el is not None and logo_el.text else "",
+        ve_el.get("Square150x150Logo", "") if ve_el is not None else "",
+        ve_el.get("Square44x44Logo", "") if ve_el is not None else "",
+        dt_el.get("Wide310x150Logo", "") if dt_el is not None else "",
+    ]
+    for rel in referenced:
+        norm = rel.replace("\\", "/")
+        asset_path = staging_dir / norm
+        if not norm or not asset_path.is_file():
+            raise FileNotFoundError(f"Manifest logo asset missing: {rel}")
+        dims = _read_png_dimensions(asset_path)
+        if norm in expected_logo_dims and dims != expected_logo_dims[norm]:
+            raise ValueError(f"Asset {norm} has dimensions {dims}, expected {expected_logo_dims[norm]}")
+
+    pe_count = 0
+    for fpath in staging_dir.rglob("*"):
+        if not fpath.is_file():
+            continue
+        rel_str = fpath.relative_to(staging_dir).as_posix()
+        if any(bad in rel_str for bad in ("__pycache__", ".pytest_cache")) or rel_str.lower().endswith(".pdb"):
+            raise ValueError(f"Unwanted artifact in MSIX staging: {rel_str}")
+        if fpath.suffix.lower() in (".exe", ".dll", ".pyd"):
+            raw = fpath.read_bytes()
+            if len(raw) >= 0x40 and raw[:2] == b"MZ":
+                pe_off = struct.unpack_from("<I", raw, 0x3C)[0]
+                if pe_off + 6 <= len(raw):
+                    mach = struct.unpack_from("<H", raw, pe_off + 4)[0]
+                    if mach != 0x8664:
+                        raise ValueError(f"Non-x64 PE binary ({hex(mach)}) in staging: {rel_str}")
+                    pe_count += 1
+
+    return {
+        "name": name,
+        "publisher": publisher,
+        "publisher_display_name": pub_display,
+        "version": version,
+        "architecture": arch,
+        "x64_binaries": pe_count,
+    }
+
+
+def validate_msix_package(msix_path: Path) -> dict[str, object]:
+    """Verify packed .msix ZIP/OPC structure, BlockMap, Content_Types, and AppxManifest."""
+    if not msix_path.is_file():
+        raise FileNotFoundError(f"MSIX file not found: {msix_path}")
+    with zipfile.ZipFile(msix_path, "r") as zf:
+        corrupt = zf.testzip()
+        if corrupt is not None:
+            raise ValueError(f"Corrupt entry inside MSIX archive: {corrupt}")
+        names = set(zf.namelist())
+        for req in ("AppxManifest.xml", "AppxBlockMap.xml", "[Content_Types].xml", "RamRevive.exe"):
+            if req not in names:
+                raise ValueError(f"Missing required MSIX entry: {req}")
+        return {
+            "entries": len(names),
+            "size_mb": round(msix_path.stat().st_size / (1024 * 1024), 2),
+        }
+
+
+def create_msixupload(msix_path: Path, upload_path: Path | None = None) -> Path:
+    """Wrap a validated .msix package in a Microsoft Store .msixupload container."""
+    if not msix_path.is_file():
+        raise FileNotFoundError(f"Cannot build .msixupload; missing {msix_path}")
+    out_path = upload_path or msix_path.with_suffix(".msixupload")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.write(msix_path, arcname=msix_path.name)
+    with zipfile.ZipFile(out_path, "r") as zf:
+        if zf.testzip() is not None or msix_path.name not in zf.namelist():
+            raise RuntimeError(f"Created .msixupload failed integrity check: {out_path}")
+    return out_path
 
 
 def stage_msix_layout(
@@ -185,22 +358,30 @@ def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> 
 
 
 def build_msix_package(
-    version: str = "1.2.0.0",
+    version: str = "1.2.0.1",
     identity_name: str | None = None,
     publisher: str | None = None,
     publisher_display_name: str | None = None,
     skip_pyinstaller: bool = False,
     output_path: Path | None = None,
+    build_upload: bool = True,
+    sign_pfx: Path | None = None,
+    sign_password: str | None = None,
     cleanup_staging: bool = True,
 ) -> tuple[Path, bool]:
     """
     Build PyInstaller ONEDIR bundle, stage Store assets + AppxManifest.xml,
-    and pack .msix via Windows SDK makeappx.exe when available.
+    validate staging, pack .msix via Windows SDK makeappx.exe, optionally sign
+    with a caller-supplied certificate, and generate .msixupload for Partner Center.
     Returns (output_or_staging_path, packed_bool).
     """
     onedir_dir = ROOT_DIR / "dist" / "RamRevive"
     if not skip_pyinstaller:
-        build_executable(mode="onedir", clean=True, copy_to_root=False, cleanup_temp=False)
+        # Clean only PyInstaller work/onedir folders so preserved dist\*.msix builds stay intact
+        for stale in (ROOT_DIR / "build", onedir_dir):
+            if stale.exists():
+                shutil.rmtree(stale, ignore_errors=True)
+        build_executable(mode="onedir", clean=False, copy_to_root=False, cleanup_temp=False)
     elif not (onedir_dir / "RamRevive.exe").is_file():
         raise FileNotFoundError(
             f"--skip-pyinstaller specified, but {onedir_dir / 'RamRevive.exe'} does not exist."
@@ -220,6 +401,11 @@ def build_msix_package(
         publisher=publisher,
         publisher_display_name=publisher_display_name,
         version=version,
+    )
+    staging_info = validate_msix_staging(staging_dir)
+    print(
+        f"Validated MSIX staging: {staging_info['name']} v{staging_info['version']} "
+        f"({staging_info['architecture']}, {staging_info['x64_binaries']} x64 binaries)"
     )
 
     makeappx = find_makeappx()
@@ -243,13 +429,32 @@ def build_msix_package(
     if res.returncode != 0:
         raise RuntimeError(f"makeappx failed ({res.returncode}): {res.stderr or res.stdout}")
 
-    size_mb = msix_out.stat().st_size / (1024 * 1024)
-    print(f"MSIX build succeeded: {msix_out} ({size_mb:.2f} MB)")
+    if sign_pfx is not None:
+        signtool = find_signtool()
+        if signtool is None:
+            raise RuntimeError("signtool.exe not found in Windows SDK; cannot sign .msix")
+        sign_cmd = [str(signtool), "sign", "/fd", "SHA256", "/f", str(sign_pfx)]
+        if sign_password:
+            sign_cmd.extend(["/p", sign_password])
+        sign_cmd.append(str(msix_out))
+        sres = subprocess.run(sign_cmd, capture_output=True, text=True, check=False)
+        if sres.returncode != 0:
+            raise RuntimeError(f"signtool failed ({sres.returncode}): {sres.stderr or sres.stdout}")
+        print(f"Signed MSIX package: {msix_out}")
+
+    pkg_info = validate_msix_package(msix_out)
+    print(f"MSIX build succeeded: {msix_out} ({pkg_info['size_mb']:.2f} MB, {pkg_info['entries']} entries)")
+
+    if build_upload:
+        upload_out = create_msixupload(msix_out)
+        up_mb = upload_out.stat().st_size / (1024 * 1024)
+        print(f"MSIXUPLOAD build succeeded: {upload_out} ({up_mb:.2f} MB)")
+
     if cleanup_staging:
         shutil.rmtree(staging_dir, ignore_errors=True)
-        # Keep msix_out; clean temporary build folder & spec if desired
-        if (ROOT_DIR / "build").exists():
-            shutil.rmtree(ROOT_DIR / "build", ignore_errors=True)
+        for stale in (ROOT_DIR / "build", onedir_dir):
+            if stale.exists():
+                shutil.rmtree(stale, ignore_errors=True)
         for f in (ROOT_DIR / "RamRevive.spec", ROOT_DIR / "version_info.txt"):
             if f.exists():
                 f.unlink(missing_ok=True)
@@ -258,7 +463,7 @@ def build_msix_package(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare and build Microsoft Store MSIX for RamRevive")
-    parser.add_argument("--version", default="1.2.0.0", help="4-part MSIX version (default: 1.2.0.0)")
+    parser.add_argument("--version", default="1.2.0.1", help="4-part MSIX version (default: 1.2.0.1)")
     parser.add_argument("--identity-name", default=None, help="Reserved Partner Center Package/Identity/Name")
     parser.add_argument("--publisher", default=None, help="Reserved Partner Center Publisher CN=...")
     parser.add_argument("--publisher-display-name", default=None, help="Partner Center PublisherDisplayName")
@@ -267,6 +472,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Reuse existing dist\\RamRevive ONEDIR build instead of rebuilding",
     )
+    parser.add_argument(
+        "--no-msixupload",
+        action="store_true",
+        help="Skip wrapping the validated .msix into a Store .msixupload archive",
+    )
+    parser.add_argument("--sign-pfx", default=None, help="Optional .pfx certificate for local sideload signing")
+    parser.add_argument("--sign-password", default=None, help="Optional password for --sign-pfx")
     parser.add_argument(
         "--clean-all",
         action="store_true",
@@ -299,6 +511,9 @@ def main(argv: list[str] | None = None) -> int:
             publisher=args.publisher,
             publisher_display_name=args.publisher_display_name,
             skip_pyinstaller=args.skip_pyinstaller,
+            build_upload=not args.no_msixupload,
+            sign_pfx=Path(args.sign_pfx) if args.sign_pfx else None,
+            sign_password=args.sign_password,
         )
         return 0
     except Exception as exc:

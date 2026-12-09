@@ -20,5 +20,5 @@ if errorlevel 1 (
 )
 
 echo.
-echo MSIX packaging complete! Output is in dist\RamRevive_*_x64.msix
+echo MSIX packaging complete! Outputs are in dist\RamRevive_*_x64.msix and dist\RamRevive_*_x64.msixupload
 endlocal

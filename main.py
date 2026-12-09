@@ -29,7 +29,18 @@ def resolve_resource_dir() -> Path:
 
 
 def resolve_writable_dir(base_dir: Path) -> Path:
-    """Use base_dir if writable; otherwise fall back to %LOCALAPPDATA%\\RamRevive."""
+    """Use %LOCALAPPDATA%\\RamRevive when MSIX-packaged or when base_dir is read-only."""
+    local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    fallback = Path(local_app_data) / "RamRevive"
+    if sys.platform == "win32":
+        try:
+            from core.windows_api import is_msix_packaged
+
+            if is_msix_packaged():
+                (fallback / "data").mkdir(parents=True, exist_ok=True)
+                return fallback
+        except Exception:
+            pass
     try:
         test_dir = base_dir / "data"
         test_dir.mkdir(parents=True, exist_ok=True)
@@ -38,8 +49,6 @@ def resolve_writable_dir(base_dir: Path) -> Path:
         probe.unlink(missing_ok=True)
         return base_dir
     except OSError:
-        local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home())
-        fallback = Path(local_app_data) / "RamRevive"
         (fallback / "data").mkdir(parents=True, exist_ok=True)
         return fallback
 
