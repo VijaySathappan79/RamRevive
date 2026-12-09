@@ -233,7 +233,7 @@ def create_icon_button(
 
 
 class MetricCard(QFrame):
-    """Windows 11-inspired rounded KPI card with tooltip and optional progress bar."""
+    """Windows 11-inspired rounded KPI card with automatic non-clipping sizing."""
 
     def __init__(
         self,
@@ -246,23 +246,26 @@ class MetricCard(QFrame):
         super().__init__(parent)
         self.setObjectName("Card")
         self.setMinimumWidth(0)
-        self.setFixedHeight(96)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(112)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         if tooltip:
             self.setToolTip(tooltip)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 11, 14, 11)
+        layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(4)
 
         self.title_label = QLabel(title.upper())
         self.title_label.setObjectName("CardTitle")
+        self.title_label.setMinimumHeight(16)
 
         self.value_label = QLabel(initial_value)
         self.value_label.setObjectName("CardValue")
+        self.value_label.setMinimumHeight(28)
 
         self.subtitle_label = QLabel(subtitle)
         self.subtitle_label.setObjectName("MutedText")
+        self.subtitle_label.setMinimumHeight(18)
         self.subtitle_label.setWordWrap(False)
 
         self.progress = QProgressBar()
@@ -288,14 +291,14 @@ class MetricCard(QFrame):
 
 
 class UtilizationRing(QWidget):
-    """Smooth custom-painted circular RAM utilization gauge."""
+    """Smooth custom-painted circular RAM utilization gauge with pixel-scaled text."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._percent = 0.0
         self._theme = "dark"
         self._status_text = "Normal"
-        self.setMinimumSize(166, 166)
+        self.setMinimumSize(172, 172)
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme
@@ -313,7 +316,7 @@ class UtilizationRing(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        size = min(self.width(), self.height()) - 18
+        size = max(80.0, float(min(self.width(), self.height()) - 20))
         rect = QRectF(
             (self.width() - size) / 2.0,
             (self.height() - size) / 2.0,
@@ -338,14 +341,27 @@ class UtilizationRing(QWidget):
         painter.drawArc(rect, 90 * 16, span_angle)
 
         painter.setPen(QColor(p["text_primary"]))
-        val_font = QFont("Segoe UI", 21, QFont.Weight.Bold)
+        val_font = QFont("Segoe UI")
+        val_font.setBold(True)
+        val_font.setPixelSize(max(18, int(size * 0.175)))
         painter.setFont(val_font)
-        painter.drawText(rect.adjusted(0, -10, 0, -10), Qt.AlignmentFlag.AlignCenter, f"{self._percent:.1f}%")
+        val_rect = QRectF(rect.x() + 14, rect.y() + size * 0.25, size - 28, size * 0.34)
+        painter.drawText(val_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, f"{self._percent:.1f}%")
 
         painter.setPen(QColor(p["text_secondary"]))
-        sub_font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
+        sub_font = QFont("Segoe UI")
+        sub_font.setWeight(QFont.Weight.DemiBold)
+        sub_font.setPixelSize(max(11, int(size * 0.085)))
         painter.setFont(sub_font)
-        painter.drawText(rect.adjusted(0, 22, 0, 22), Qt.AlignmentFlag.AlignCenter, self._status_text)
+        sub_rect = QRectF(rect.x() + 14, rect.y() + size * 0.60, size - 28, size * 0.22)
+        painter.drawText(sub_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._status_text)
+
+
+class _StaticPlotWidget(pg.PlotWidget):
+    """PlotWidget that passes wheel events to parent scroll areas instead of trapping scroll."""
+
+    def wheelEvent(self, ev: Any) -> None:
+        ev.ignore()
 
 
 class LivePerformanceChart(QFrame):
@@ -377,13 +393,15 @@ class LivePerformanceChart(QFrame):
         header.addWidget(self.legend_label)
         layout.addLayout(header)
 
-        self.plot = pg.PlotWidget()
-        self.plot.setMinimumHeight(200)
+        self.plot = _StaticPlotWidget()
+        self.plot.setMinimumHeight(180)
         self.plot.setYRange(0, 100, padding=0.04)
         self.plot.setMouseEnabled(x=False, y=False)
         self.plot.hideButtons()
-        self.plot.showGrid(x=True, y=True, alpha=0.20)
+        self.plot.showGrid(x=True, y=True, alpha=0.22)
         self.plot.setLabel("left", "%")
+        self.plot.getAxis("left").setWidth(38)
+        self.plot.getAxis("bottom").setStyle(showValues=False)
 
         self.ram_curve = self.plot.plot(pen=pg.mkPen("#00A8FF", width=2.4))
         self.commit_curve = self.plot.plot(pen=pg.mkPen("#22D3EE", width=1.8, style=Qt.PenStyle.DashLine))
@@ -633,12 +651,12 @@ class AppCardWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("Card")
         self.app_group = app_group
-        self.setFixedHeight(74)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(78)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         p = get_palette(theme)
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(14, 10, 14, 10)
+        outer.setContentsMargins(14, 11, 14, 11)
         outer.setSpacing(12)
 
         self.checkbox = QCheckBox()
@@ -691,16 +709,21 @@ class AppCardWidget(QFrame):
         info_col.addWidget(sub_lbl)
         outer.addLayout(info_col, 1)
 
-        metrics_col = QVBoxLayout()
-        metrics_col.setSpacing(1)
+        metrics_wrap = QWidget()
+        metrics_wrap.setMinimumWidth(96)
+        metrics_col = QVBoxLayout(metrics_wrap)
+        metrics_col.setContentsMargins(0, 0, 0, 0)
+        metrics_col.setSpacing(2)
         metrics_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         ram_lbl = QLabel(f"{app_group.get('ram_mb', 0.0):,.0f} MB")
         ram_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+        ram_lbl.setMinimumHeight(20)
         cpu_lbl = QLabel(f"CPU {app_group.get('cpu', 0.0):.1f}%")
         cpu_lbl.setObjectName("MutedText")
+        cpu_lbl.setMinimumHeight(18)
         metrics_col.addWidget(ram_lbl, 0, Qt.AlignmentFlag.AlignRight)
         metrics_col.addWidget(cpu_lbl, 0, Qt.AlignmentFlag.AlignRight)
-        outer.addLayout(metrics_col)
+        outer.addWidget(metrics_wrap)
 
         btn_col = QHBoxLayout()
         btn_col.setSpacing(6)

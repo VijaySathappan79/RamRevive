@@ -1,56 +1,63 @@
-"""Windows 11-inspired design system, near-black dark palette, light palette, and sizing."""
+"""Windows 11-inspired design system: crisp near-black dark mode, light mode, and sizing."""
 
 from __future__ import annotations
 
 import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QCoreApplication, QPointF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QPalette
 
 DARK_PALETTE = {
     "bg_window": "#050608",
-    "bg_sidebar": "#0A0B0F",
-    "bg_card": "#101217",
-    "bg_card_alt": "#161920",
-    "bg_input": "#08090C",
-    "border": "#1E222B",
-    "border_strong": "#2C3240",
-    "text_primary": "#F3F4F6",
-    "text_secondary": "#9CA3AF",
-    "text_muted": "#6B7280",
+    "bg_sidebar": "#0A0C10",
+    "bg_card": "#11141B",
+    "bg_card_alt": "#181D27",
+    "bg_input": "#090B0F",
+    "border": "#272E3D",
+    "border_strong": "#3B4559",
+    "text_primary": "#FFFFFF",
+    "text_secondary": "#CBD5E1",
+    "text_muted": "#94A3B8",
     "accent": "#00A8FF",
-    "accent_hover": "#0090DB",
+    "accent_hover": "#1CB5FF",
     "cyan": "#22D3EE",
-    "accent_soft": "rgba(0, 168, 255, 0.14)",
+    "accent_soft": "rgba(0, 168, 255, 0.18)",
     "success": "#10B981",
-    "success_soft": "rgba(16, 185, 129, 0.14)",
+    "success_soft": "rgba(16, 185, 129, 0.18)",
     "warning": "#F59E0B",
-    "warning_soft": "rgba(245, 158, 11, 0.14)",
+    "warning_soft": "rgba(245, 158, 11, 0.18)",
     "critical": "#EF4444",
-    "critical_soft": "rgba(239, 68, 68, 0.15)",
-    "chart_bg": "#0A0B0F",
-    "chart_grid": "#1E222B",
-    "table_alt": "#0D0F14",
+    "critical_soft": "rgba(239, 68, 68, 0.20)",
+    "chart_bg": "#0A0C10",
+    "chart_grid": "#232A38",
+    "table_alt": "#0D1016",
 }
 
 LIGHT_PALETTE = {
-    "bg_window": "#F4F6F9",
-    "bg_sidebar": "#ECEFF4",
+    "bg_window": "#F1F5F9",
+    "bg_sidebar": "#E6ECF5",
     "bg_card": "#FFFFFF",
-    "bg_card_alt": "#F1F4F8",
+    "bg_card_alt": "#F1F5F9",
     "bg_input": "#FFFFFF",
-    "border": "#D8DEE9",
-    "border_strong": "#BCC6D6",
+    "border": "#CBD5E1",
+    "border_strong": "#94A3B8",
     "text_primary": "#0F172A",
-    "text_secondary": "#475569",
-    "text_muted": "#64748B",
+    "text_secondary": "#334155",
+    "text_muted": "#475569",
     "accent": "#0078D4",
     "accent_hover": "#0063B1",
     "cyan": "#0891B2",
-    "accent_soft": "rgba(0, 120, 212, 0.12)",
+    "accent_soft": "rgba(0, 120, 212, 0.14)",
     "success": "#059669",
-    "success_soft": "rgba(5, 150, 105, 0.12)",
+    "success_soft": "rgba(5, 150, 105, 0.14)",
     "warning": "#D97706",
-    "warning_soft": "rgba(217, 119, 6, 0.12)",
+    "warning_soft": "rgba(217, 119, 6, 0.14)",
     "critical": "#DC2626",
-    "critical_soft": "rgba(220, 38, 38, 0.12)",
+    "critical_soft": "rgba(220, 38, 38, 0.14)",
     "chart_bg": "#FFFFFF",
     "chart_grid": "#E2E8F0",
     "table_alt": "#F8FAFC",
@@ -83,11 +90,88 @@ def get_palette(theme: str, accent_override: str | None = None) -> dict[str, str
     return pal
 
 
+def build_qt_palette(theme: str, accent_override: str | None = None) -> QPalette:
+    """Build a native QPalette matching the theme so Fusion widgets & arrows stay high-contrast."""
+    p = get_palette(theme, accent_override=accent_override)
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor(p["bg_window"]))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(p["text_primary"]))
+    pal.setColor(QPalette.ColorRole.Base, QColor(p["bg_input"]))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor(p["table_alt"]))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(p["bg_card_alt"]))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor(p["text_primary"]))
+    pal.setColor(QPalette.ColorRole.Text, QColor(p["text_primary"]))
+    pal.setColor(QPalette.ColorRole.Button, QColor(p["bg_card_alt"]))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(p["text_primary"]))
+    pal.setColor(QPalette.ColorRole.BrightText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(p["accent"]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.Mid, QColor("#4B5563" if resolve_effective_theme(theme) == "dark" else "#94A3B8"))
+    pal.setColor(QPalette.ColorRole.Dark, QColor("#64748B" if resolve_effective_theme(theme) == "dark" else "#64748B"))
+    pal.setColor(QPalette.ColorRole.Light, QColor(p["border_strong"]))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(p["text_muted"]))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(p["text_muted"]))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor(p["text_muted"]))
+    return pal
+
+
+def _ensure_control_icons(p: dict[str, str], theme_key: str) -> dict[str, str]:
+    """Generate crisp checkbox checkmark and spin/combo arrow PNGs in temp dir for QSS."""
+    if QCoreApplication.instance() is None:
+        return {}
+    out_dir = Path(tempfile.gettempdir()) / "ramrevive_icons" / theme_key
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return {}
+
+    paths: dict[str, str] = {}
+    fg = QColor(p["text_secondary"])
+
+    def _save_pix(name: str, draw_fn: Any) -> None:
+        fpath = out_dir / f"{name}.png"
+        pix = QPixmap(14, 14)
+        pix.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        draw_fn(painter)
+        painter.end()
+        if pix.save(str(fpath), "PNG"):
+            paths[name] = fpath.as_posix()
+
+    def _draw_check(painter: QPainter) -> None:
+        pen = QPen(QColor("#FFFFFF"), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(3.0, 7.2), QPointF(6.0, 10.2))
+        painter.drawLine(QPointF(6.0, 10.2), QPointF(11.2, 4.0))
+
+    def _draw_up(painter: QPainter) -> None:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fg)
+        painter.drawPolygon(QPolygonF([QPointF(7.0, 4.0), QPointF(11.0, 9.5), QPointF(3.0, 9.5)]))
+
+    def _draw_down(painter: QPainter) -> None:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fg)
+        painter.drawPolygon(QPolygonF([QPointF(3.0, 4.5), QPointF(11.0, 4.5), QPointF(7.0, 10.0)]))
+
+    _save_pix("check", _draw_check)
+    _save_pix("up", _draw_up)
+    _save_pix("down", _draw_down)
+    return paths
+
+
 def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int = 100) -> str:
     p = get_palette(theme, accent_override=accent_override)
-    base_pt = max(11, round(13 * (ui_scale / 100.0)))
-    title_pt = max(16, round(19 * (ui_scale / 100.0)))
-    card_val_pt = max(18, round(22 * (ui_scale / 100.0)))
+    effective = resolve_effective_theme(theme)
+    icons = _ensure_control_icons(p, effective)
+    check_css = f'image: url("{icons["check"]}");' if "check" in icons else ""
+    up_css = f'image: url("{icons["up"]}"); width: 10px; height: 10px;' if "up" in icons else ""
+    down_css = f'image: url("{icons["down"]}"); width: 10px; height: 10px;' if "down" in icons else ""
+    scale = ui_scale / 100.0
+    base_pt = max(12, round(13 * scale))
+    title_pt = max(17, round(19 * scale))
+    card_val_pt = max(18, round(20 * scale))
     return f"""
     QMainWindow, QDialog {{
         background-color: {p["bg_window"]};
@@ -153,7 +237,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QLabel#CardTitle {{
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 700;
         letter-spacing: 0.6px;
         color: {p["text_secondary"]};
     }}
@@ -173,15 +257,15 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border-radius: 9px;
         padding: 4px 10px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 700;
     }}
     QLabel#StatusPill {{
-        background-color: {p["bg_card"]};
+        background-color: {p["bg_card_alt"]};
         color: {p["text_secondary"]};
-        border: 1px solid {p["border"]};
+        border: 1px solid {p["border_strong"]};
         border-radius: 10px;
-        padding: 4px 10px;
-        font-size: 11px;
+        padding: 4px 12px;
+        font-size: 12px;
         font-weight: 600;
     }}
     QLabel#StatusPill[active="true"] {{
@@ -194,8 +278,8 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_secondary"]};
         border: none;
         border-radius: 8px;
-        padding: 8px 12px;
-        min-height: 22px;
+        padding: 9px 12px;
+        min-height: 24px;
         text-align: left;
         font-size: {base_pt}px;
         font-weight: 500;
@@ -206,7 +290,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QPushButton#NavButton:checked {{
         background-color: {p["accent_soft"]};
-        color: {p["accent"]};
+        color: {p["text_primary"]};
         font-weight: 700;
         border-left: 3px solid {p["accent"]};
     }}
@@ -215,7 +299,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_primary"]};
         border: 1px solid {p["border_strong"]};
         border-radius: 8px;
-        padding: 5px 12px;
+        padding: 6px 14px;
         min-height: 22px;
         font-weight: 600;
     }}
@@ -230,12 +314,20 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     QPushButton#IconPrimaryBtn,
     QPushButton#IconWarnBtn,
     QPushButton#IconDangerBtn {{
-        min-width: 32px;
-        max-width: 32px;
-        min-height: 32px;
-        max-height: 32px;
+        min-width: 34px;
+        max-width: 34px;
+        min-height: 34px;
+        max-height: 34px;
         padding: 0px;
         border-radius: 8px;
+    }}
+    QPushButton#IconBtn {{
+        background-color: {p["bg_card_alt"]};
+        border: 1px solid {p["border_strong"]};
+    }}
+    QPushButton#IconBtn:hover {{
+        border-color: {p["accent"]};
+        background-color: {p["bg_card"]};
     }}
     QPushButton#IconPrimaryBtn {{
         background-color: {p["accent_soft"]};
@@ -281,7 +373,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QPushButton#SuccessButton {{
         background-color: {p["success"]};
-        color: #041B12;
+        color: #031A10;
         border: none;
     }}
     QPushButton#WarningButton {{
@@ -300,7 +392,46 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border: 1px solid {p["border_strong"]};
         border-radius: 8px;
         padding: 5px 10px;
-        min-height: 22px;
+        min-height: 24px;
+    }}
+    QSpinBox::up-button, QSpinBox::down-button {{
+        subcontrol-origin: border;
+        width: 22px;
+        background-color: {p["bg_card_alt"]};
+        border-left: 1px solid {p["border"]};
+    }}
+    QSpinBox::up-button {{
+        subcontrol-position: top right;
+        border-top-right-radius: 7px;
+    }}
+    QSpinBox::down-button {{
+        subcontrol-position: bottom right;
+        border-bottom-right-radius: 7px;
+    }}
+    QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
+        background-color: {p["accent_soft"]};
+    }}
+    QSpinBox::up-arrow {{
+        {up_css}
+    }}
+    QSpinBox::down-arrow {{
+        {down_css}
+    }}
+    QComboBox::drop-down {{
+        subcontrol-origin: padding;
+        subcontrol-position: top right;
+        width: 24px;
+        border-left: 1px solid {p["border"]};
+    }}
+    QComboBox::down-arrow {{
+        {down_css}
+    }}
+    QComboBox QAbstractItemView {{
+        background-color: {p["bg_card"]};
+        color: {p["text_primary"]};
+        border: 1px solid {p["border_strong"]};
+        selection-background-color: {p["accent"]};
+        selection-color: #FFFFFF;
     }}
     QPlainTextEdit {{
         background-color: {p["bg_input"]};
@@ -335,15 +466,15 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_secondary"]};
         border: none;
         border-bottom: 1px solid {p["border"]};
-        padding: 7px 10px;
-        font-weight: 600;
+        padding: 8px 10px;
+        font-weight: 700;
         font-size: 12px;
     }}
     QTabWidget::pane {{
         border: 1px solid {p["border"]};
         border-radius: 10px;
         background-color: {p["bg_card"]};
-        padding: 6px;
+        padding: 8px;
     }}
     QTabBar::tab {{
         background-color: {p["bg_card_alt"]};
@@ -351,19 +482,22 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border: 1px solid {p["border"]};
         border-top-left-radius: 8px;
         border-top-right-radius: 8px;
-        padding: 6px 14px;
+        min-width: 74px;
+        padding: 7px 16px;
         margin-right: 4px;
     }}
     QTabBar::tab:selected {{
         background-color: {p["bg_card"]};
-        color: {p["accent"]};
-        font-weight: 600;
+        color: {p["text_primary"]};
+        border-bottom: 2px solid {p["accent"]};
+        font-weight: 700;
     }}
     QProgressBar {{
         background-color: {p["bg_card_alt"]};
         border: none;
         border-radius: 3px;
-        height: 6px;
+        min-height: 6px;
+        max-height: 6px;
         text-align: center;
     }}
     QProgressBar::chunk {{
@@ -389,12 +523,13 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QCheckBox {{
         spacing: 8px;
+        color: {p["text_primary"]};
     }}
     QCheckBox::indicator {{
-        width: 16px;
-        height: 16px;
+        width: 17px;
+        height: 17px;
         border-radius: 4px;
-        border: 1px solid {p["border_strong"]};
+        border: 1.5px solid {p["border_strong"]};
         background-color: {p["bg_input"]};
     }}
     QCheckBox::indicator:hover {{
@@ -403,6 +538,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     QCheckBox::indicator:checked {{
         background-color: {p["accent"]};
         border-color: {p["accent"]};
+        {check_css}
     }}
     QCheckBox::indicator:disabled {{
         background-color: {p["bg_window"]};

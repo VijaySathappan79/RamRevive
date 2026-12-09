@@ -67,10 +67,11 @@ from ui.components import (
     ProcessDetailsDialog,
     SafeOptimizationDialog,
     UtilizationRing,
+    _StaticPlotWidget,
     create_icon_button,
     make_vector_icon,
 )
-from ui.styles import get_palette, get_stylesheet
+from ui.styles import build_qt_palette, get_palette, get_stylesheet
 
 logger = logging.getLogger("ramrevive.dashboard")
 
@@ -113,7 +114,9 @@ class MonitorWorker(QThread):
                 if cfg.get("enable_history", True) and self._history_counter % 5 == 0:
                     self.db.record_memory_sample(stats)
                     if self._history_counter % 15 == 0:
-                        proc_res = self.process_manager.get_process_list(include_full_details=True)
+                        proc_res = self.process_manager.get_process_list(
+                            include_full_details=True, fast_memory=True
+                        )
                         top_procs = proc_res["processes"][:25]
                         self.analyzer.record_observation(stats, proc_res["processes"])
                         self.db.record_process_samples(top_procs, stats["timestamp"])
@@ -432,8 +435,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_dashboard_page(self) -> QWidget:
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 12, 18, 12)
+        layout.setSpacing(10)
 
         self.dash_alert_banner = QFrame()
         self.dash_alert_banner.setObjectName("AlertBanner")
@@ -555,7 +558,8 @@ class RamReviveMainWindow(QMainWindow):
 
         gauge_card = QFrame()
         gauge_card.setObjectName("Card")
-        gauge_card.setFixedWidth(250)
+        gauge_card.setMinimumWidth(245)
+        gauge_card.setMaximumWidth(285)
         g_layout = QVBoxLayout(gauge_card)
         g_layout.setContentsMargins(14, 12, 14, 12)
         g_layout.setSpacing(6)
@@ -606,7 +610,7 @@ class RamReviveMainWindow(QMainWindow):
         self.dash_top_table = QTableWidget(0, 4)
         self.dash_top_table.setHorizontalHeaderLabels(["Application", "Processes", "RAM", "Type"])
         self.dash_top_table.verticalHeader().setVisible(False)
-        self.dash_top_table.verticalHeader().setDefaultSectionSize(36)
+        self.dash_top_table.verticalHeader().setDefaultSectionSize(38)
         self.dash_top_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.dash_top_table.setShowGrid(False)
         dhv = self.dash_top_table.horizontalHeader()
@@ -614,12 +618,13 @@ class RamReviveMainWindow(QMainWindow):
         dhv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         dhv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         dhv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.dash_top_table.setMinimumHeight(190)
+        self.dash_top_table.setMinimumHeight(168)
         t_layout.addWidget(self.dash_top_table)
 
         hw_card = QFrame()
         hw_card.setObjectName("Card")
-        hw_card.setFixedWidth(290)
+        hw_card.setMinimumWidth(265)
+        hw_card.setMaximumWidth(320)
         hw_layout = QVBoxLayout(hw_card)
         hw_layout.setContentsMargins(14, 12, 14, 12)
         hw_title = QLabel("SYSTEM")
@@ -710,12 +715,16 @@ class RamReviveMainWindow(QMainWindow):
         layout.addWidget(bulk_card)
 
         self.app_tabs = QTabWidget()
+        self.app_tabs.setUsesScrollButtons(False)
 
         self.app_cards_container = QWidget()
         self.app_cards_container.setObjectName("ScrollContent")
         self.app_cards_layout = QVBoxLayout(self.app_cards_container)
         self.app_cards_layout.setContentsMargins(4, 4, 4, 4)
         self.app_cards_layout.setSpacing(8)
+        app_loading = QLabel("Loading apps...")
+        app_loading.setObjectName("MutedText")
+        self.app_cards_layout.addWidget(app_loading)
         self.app_cards_layout.addStretch(1)
 
         scroll = QScrollArea()
@@ -729,7 +738,7 @@ class RamReviveMainWindow(QMainWindow):
         self.app_table.setHorizontalHeaderLabels(["Application", "RAM", "CPU", "Processes", "Actions"])
         self.app_table.setAlternatingRowColors(True)
         self.app_table.verticalHeader().setVisible(False)
-        self.app_table.verticalHeader().setDefaultSectionSize(42)
+        self.app_table.verticalHeader().setDefaultSectionSize(46)
         self.app_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.app_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.app_table.setShowGrid(False)
@@ -835,12 +844,16 @@ class RamReviveMainWindow(QMainWindow):
         layout.addWidget(bulk_card)
 
         self.bg_tabs = QTabWidget()
+        self.bg_tabs.setUsesScrollButtons(False)
 
         self.bg_cards_container = QWidget()
         self.bg_cards_container.setObjectName("ScrollContent")
         self.bg_cards_layout = QVBoxLayout(self.bg_cards_container)
         self.bg_cards_layout.setContentsMargins(4, 4, 4, 4)
         self.bg_cards_layout.setSpacing(8)
+        bg_loading = QLabel("Loading background apps...")
+        bg_loading.setObjectName("MutedText")
+        self.bg_cards_layout.addWidget(bg_loading)
         self.bg_cards_layout.addStretch(1)
 
         cards_scroll = QScrollArea()
@@ -1114,9 +1127,12 @@ class RamReviveMainWindow(QMainWindow):
         )
         self.vm_table.setAlternatingRowColors(True)
         self.vm_table.verticalHeader().setVisible(False)
-        self.vm_table.verticalHeader().setDefaultSectionSize(36)
+        self.vm_table.verticalHeader().setDefaultSectionSize(38)
         self.vm_table.setShowGrid(False)
-        self.vm_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        vm_hv = self.vm_table.horizontalHeader()
+        vm_hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4, 5):
+            vm_hv.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.vm_table, 1)
 
         tools_card = QFrame()
@@ -1209,11 +1225,15 @@ class RamReviveMainWindow(QMainWindow):
         self.hist_empty_lbl.setVisible(False)
         layout.addWidget(self.hist_empty_lbl)
 
-        self.hist_plot = pg.PlotWidget()
-        self.hist_plot.setMinimumHeight(185)
+        self.hist_plot = _StaticPlotWidget()
+        self.hist_plot.setMinimumHeight(175)
         self.hist_plot.setYRange(0, 100, padding=0.05)
-        self.hist_plot.showGrid(x=True, y=True, alpha=0.20)
+        self.hist_plot.setMouseEnabled(x=False, y=False)
+        self.hist_plot.hideButtons()
+        self.hist_plot.showGrid(x=True, y=True, alpha=0.22)
         self.hist_plot.setLabel("left", "%")
+        self.hist_plot.getAxis("left").setWidth(38)
+        self.hist_plot.getAxis("bottom").setStyle(showValues=False)
         self.hist_ram_curve = self.hist_plot.plot(pen=pg.mkPen("#00A8FF", width=2.2))
         self.hist_cpu_curve = self.hist_plot.plot(pen=pg.mkPen("#10B981", width=1.8))
         layout.addWidget(self.hist_plot)
@@ -1224,38 +1244,63 @@ class RamReviveMainWindow(QMainWindow):
             ["Time", "Action", "App", "Status", "Before (MB)", "After (MB)"]
         )
         self.opt_log_table.verticalHeader().setVisible(False)
+        self.opt_log_table.verticalHeader().setDefaultSectionSize(38)
+        self.opt_log_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.opt_log_table.setShowGrid(False)
-        self.opt_log_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        ohv = self.opt_log_table.horizontalHeader()
+        for col in (0, 1, 3, 4, 5):
+            ohv.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        ohv.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
 
         self.analysis_hist_table = QTableWidget(0, 5)
         self.analysis_hist_table.setHorizontalHeaderLabels(
             ["Time", "Status", "Findings", "Top App", "Summary"]
         )
         self.analysis_hist_table.verticalHeader().setVisible(False)
+        self.analysis_hist_table.verticalHeader().setDefaultSectionSize(38)
+        self.analysis_hist_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.analysis_hist_table.setShowGrid(False)
-        self.analysis_hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        ahv = self.analysis_hist_table.horizontalHeader()
+        for col in (0, 1, 2, 3):
+            ahv.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        ahv.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
 
         self.startup_log_table = QTableWidget(0, 5)
         self.startup_log_table.setHorizontalHeaderLabels(["Time", "App", "Source", "Action", "Status"])
         self.startup_log_table.verticalHeader().setVisible(False)
+        self.startup_log_table.verticalHeader().setDefaultSectionSize(38)
+        self.startup_log_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.startup_log_table.setShowGrid(False)
-        self.startup_log_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        slhv = self.startup_log_table.horizontalHeader()
+        for col in (0, 2, 3, 4):
+            slhv.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        slhv.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
 
         self.daily_summary_table = QTableWidget(0, 6)
         self.daily_summary_table.setHorizontalHeaderLabels(
             ["Date", "Samples", "Avg RAM %", "Peak RAM %", "Avg Free (GB)", "Avg CPU %"]
         )
         self.daily_summary_table.verticalHeader().setVisible(False)
+        self.daily_summary_table.verticalHeader().setDefaultSectionSize(38)
+        self.daily_summary_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.daily_summary_table.setShowGrid(False)
-        self.daily_summary_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        dhv2 = self.daily_summary_table.horizontalHeader()
+        dhv2.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4, 5):
+            dhv2.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
 
         self.mem_samples_table = QTableWidget(0, 7)
         self.mem_samples_table.setHorizontalHeaderLabels(
             ["Time", "Used (GB)", "Free (GB)", "RAM %", "Commit (GB)", "Pagefile (GB)", "CPU %"]
         )
         self.mem_samples_table.verticalHeader().setVisible(False)
+        self.mem_samples_table.verticalHeader().setDefaultSectionSize(38)
+        self.mem_samples_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.mem_samples_table.setShowGrid(False)
-        self.mem_samples_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        mhv = self.mem_samples_table.horizontalHeader()
+        mhv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4, 5, 6):
+            mhv.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
 
         tabs.addTab(self.opt_log_table, "Optimizations")
         tabs.addTab(self.analysis_hist_table, "Analysis")
@@ -1288,10 +1333,12 @@ class RamReviveMainWindow(QMainWindow):
         app_form.addRow(app_hdr)
 
         self.set_theme_combo = QComboBox()
+        self.set_theme_combo.setMaximumWidth(260)
         self.set_theme_combo.addItems(["dark", "light", "system"])
         self.set_theme_combo.setCurrentText(cfg.get("theme", "dark"))
 
         self.set_accent_combo = QComboBox()
+        self.set_accent_combo.setMaximumWidth(260)
         self.set_accent_combo.addItems(["#00A8FF (Electric Blue)", "#00E5FF (Cyan)", "#3B82F6 (Fluent Blue)", "#10B981 (Emerald)"])
         cur_acc = str(cfg.get("accent_color", "#00A8FF")).upper()
         for i in range(self.set_accent_combo.count()):
@@ -1300,6 +1347,7 @@ class RamReviveMainWindow(QMainWindow):
                 break
 
         self.set_scale_spin = QSpinBox()
+        self.set_scale_spin.setMaximumWidth(140)
         self.set_scale_spin.setRange(90, 125)
         self.set_scale_spin.setValue(int(cfg.get("ui_scale", 100)))
         self.set_scale_spin.setSuffix(" %")
@@ -1320,16 +1368,19 @@ class RamReviveMainWindow(QMainWindow):
         mon_form.addRow(mon_hdr)
 
         self.set_interval_spin = QSpinBox()
+        self.set_interval_spin.setMaximumWidth(140)
         self.set_interval_spin.setRange(1, 30)
         self.set_interval_spin.setValue(int(cfg.get("refresh_interval", 2)))
         self.set_interval_spin.setSuffix(" sec")
 
         self.set_warn_spin = QSpinBox()
+        self.set_warn_spin.setMaximumWidth(140)
         self.set_warn_spin.setRange(50, 95)
         self.set_warn_spin.setValue(int(cfg.get("memory_warning_threshold", 80)))
         self.set_warn_spin.setSuffix(" %")
 
         self.set_crit_spin = QSpinBox()
+        self.set_crit_spin.setMaximumWidth(140)
         self.set_crit_spin.setRange(60, 99)
         self.set_crit_spin.setValue(int(cfg.get("memory_critical_threshold", 90)))
         self.set_crit_spin.setSuffix(" %")
@@ -1393,6 +1444,7 @@ class RamReviveMainWindow(QMainWindow):
         self.set_history_chk.setChecked(bool(cfg.get("enable_history", True)))
 
         self.set_retention_spin = QSpinBox()
+        self.set_retention_spin.setMaximumWidth(140)
         self.set_retention_spin.setRange(7, 365)
         self.set_retention_spin.setValue(int(cfg.get("history_retention_days", 90)))
         self.set_retention_spin.setSuffix(" days")
@@ -1504,6 +1556,8 @@ class RamReviveMainWindow(QMainWindow):
         self.page_subtitle.setText(desc)
         for i, btn in enumerate(self.nav_buttons):
             btn.setChecked(i == index)
+            if i != index:
+                btn.clearFocus()
         if index in (1, 2, 3):
             self._refresh_processes_async()
         elif index == 5:
@@ -1517,6 +1571,9 @@ class RamReviveMainWindow(QMainWindow):
         self, theme: str, accent_override: str | None = None, ui_scale: int = 100
     ) -> None:
         accent = accent_override or self.config_manager.config.get("accent_color", "#00A8FF")
+        qapp = QApplication.instance()
+        if qapp is not None:
+            qapp.setPalette(build_qt_palette(theme, accent_override=accent))
         self.setStyleSheet(get_stylesheet(theme, accent_override=accent, ui_scale=ui_scale))
         self.live_chart.apply_theme(theme)
         self.util_ring.set_theme(theme)
@@ -1742,7 +1799,9 @@ class RamReviveMainWindow(QMainWindow):
         self._process_refresh_running = True
 
         def _work() -> dict[str, Any]:
-            proc_res = self.process_manager.get_process_list(include_full_details=True)
+            proc_res = self.process_manager.get_process_list(
+                include_full_details=True, fast_memory=True
+            )
             grouped = self.process_manager.group_applications(proc_res["processes"])
             return {"proc_res": proc_res, "grouped": grouped}
 
@@ -1865,6 +1924,13 @@ class RamReviveMainWindow(QMainWindow):
                 self.app_cards_layout.insertWidget(idx, card)
 
         # 2. Table View (5 clean columns + icon-only actions)
+        for old_r in range(self.app_table.rowCount()):
+            old_w = self.app_table.cellWidget(old_r, 4)
+            if old_w is not None:
+                self.app_table.removeCellWidget(old_r, 4)
+                old_w.hide()
+                old_w.deleteLater()
+        self.app_table.clearContents()
         self.app_table.setRowCount(len(apps))
         for row, grp in enumerate(apps):
             item = QTableWidgetItem(self.icon_cache.get_icon(grp.get("exe")), grp["app_name"])
@@ -1875,6 +1941,7 @@ class RamReviveMainWindow(QMainWindow):
             self.app_table.setItem(row, 3, QTableWidgetItem(str(grp["process_count"])))
 
             actions_w = QWidget()
+            actions_w.setMinimumWidth(160)
             act_l = QHBoxLayout(actions_w)
             act_l.setContentsMargins(4, 2, 4, 2)
             act_l.setSpacing(5)
@@ -2633,7 +2700,9 @@ class RamReviveMainWindow(QMainWindow):
 
         def _work() -> dict[str, Any]:
             stats = get_memory_stats()
-            proc_res = self.process_manager.get_process_list(include_full_details=True)
+            proc_res = self.process_manager.get_process_list(
+                include_full_details=True, fast_memory=True
+            )
             grouped = self.process_manager.group_applications(proc_res["processes"])
             analysis = self.analyzer.analyze(stats, proc_res["processes"])
             return {"stats": stats, "proc_res": proc_res, "grouped": grouped, "analysis": analysis}

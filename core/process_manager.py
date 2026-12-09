@@ -51,6 +51,8 @@ class ProcessManager:
     def __init__(self, protected_processes: list[str] | None = None) -> None:
         self.safety = SafetyEngine(protected_processes)
         self._proc_cache: dict[tuple[int, float], psutil.Process] = {}
+        self._exe_cache: dict[tuple[int, float], str] = {}
+        self._denied_exe_cache: set[tuple[int, float]] = set()
         self._logical_cpus = max(1, psutil.cpu_count(logical=True) or 1)
         self._own_pid = os.getpid()
         self._startup_exe_cache: set[str] = set()
@@ -135,7 +137,9 @@ class ProcessManager:
 
         return "Unknown"
 
-    def get_process_list(self, include_full_details: bool = True) -> dict[str, Any]:
+    def get_process_list(
+        self, include_full_details: bool = True, fast_memory: bool = False
+    ) -> dict[str, Any]:
         """
         Return sorted process list (by working set descending), safety assessments,
         and summary counts.
@@ -149,7 +153,12 @@ class ProcessManager:
         windowed_pids = get_windowed_pids() if include_full_details else set()
         startup_exes = self._get_enabled_startup_exes() if include_full_details else set()
 
-        for proc in psutil.process_iter(["pid", "ppid", "name", "status", "create_time"]):
+        attrs = (
+            ["pid", "name", "create_time", "memory_info"]
+            if fast_memory
+            else ["pid", "ppid", "name", "status", "create_time"]
+        )
+        for proc in psutil.process_iter(attrs):
             try:
                 pid = int(proc.info["pid"])
                 if pid == 0:
@@ -183,7 +192,7 @@ class ProcessManager:
                 num_threads = 0
                 num_handles = 0
 
-                if include_full_details:
+                if include_full_details and not fast_memory:
                     try:
                         full_mem = cached.memory_full_info()
                         rss_bytes = int(full_mem.rss)
@@ -220,6 +229,30 @@ class ProcessManager:
                         num_handles = int(cached.num_handles()) if hasattr(cached, "num_handles") else 0
                     except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
                         num_handles = 0
+                elif include_full_details and fast_memory:
+                    mem_info = proc.info.get("memory_info")
+                    if mem_info is None:
+                        try:
+                            mem_info = cached.memory_info()
+                        except psutil.AccessDenied:
+                            access_denied_count += 1
+                            continue
+                    rss_bytes = int(mem_info.rss)
+                    private_bytes = int(getattr(mem_info, "private", 0) or rss_bytes)
+
+                    if cache_key in self._exe_cache:
+                        exe_path = self._exe_cache[cache_key]
+                    elif cache_key in self._denied_exe_cache:
+                        access_denied = True
+                        exe_path = ""
+                    else:
+                        try:
+                            exe_path = cached.exe() or ""
+                            self._exe_cache[cache_key] = exe_path
+                        except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
+                            access_denied = True
+                            exe_path = ""
+                            self._denied_exe_cache.add(cache_key)
                 else:
                     mem_info = cached.memory_info()
                     rss_bytes = int(mem_info.rss)
@@ -298,6 +331,8 @@ class ProcessManager:
         stale = [k for k in self._proc_cache if k not in seen_keys]
         for k in stale:
             self._proc_cache.pop(k, None)
+            self._exe_cache.pop(k, None)
+            self._denied_exe_cache.discard(k)
 
         windowed_exes = {
             p["exe"].lower()

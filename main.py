@@ -59,6 +59,7 @@ def main() -> int:
     from ui.dashboard import RamReviveMainWindow
 
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     app.setApplicationName("RamRevive")
     app.setOrganizationName("RamRevive")
     icon_path = base_dir / "assets" / "icon.ico"
