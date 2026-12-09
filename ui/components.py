@@ -1,4 +1,4 @@
-"""Reusable UI components: cards, gauges, real-time graphs, and confirmation dialogs."""
+"""Reusable UI components: vector icons, minimal cards, gauges, graphs, and dialogs."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pyqtgraph as pg
-from PySide6.QtCore import QFileInfo, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QFileInfo, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -35,6 +35,203 @@ from core.optimizer import OptimizationCandidate, OptimizationReport
 from ui.styles import get_palette
 
 
+def make_vector_icon(name: str, color: str = "#F3F4F6", size: int = 20) -> QIcon:
+    """Render a crisp anti-aliased vector line icon in the requested color."""
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    scale = size / 24.0
+    painter.scale(scale, scale)
+
+    c = QColor(color)
+    pen = QPen(c, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    if name == "dashboard":
+        painter.drawRoundedRect(QRectF(3, 3, 8, 8), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(13, 3, 8, 5), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(13, 10, 8, 11), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(3, 13, 8, 8), 1.5, 1.5)
+    elif name == "apps":
+        painter.drawRoundedRect(QRectF(3, 4, 18, 14), 2, 2)
+        painter.drawLine(3, 8, 21, 8)
+        painter.drawLine(8, 21, 16, 21)
+    elif name == "background":
+        painter.drawRoundedRect(QRectF(4, 5, 16, 5), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(4, 14, 16, 5), 1.5, 1.5)
+        painter.drawPoint(8, 7.5)
+        painter.drawPoint(8, 16.5)
+    elif name == "processes":
+        painter.drawLine(4, 7, 20, 7)
+        painter.drawLine(4, 12, 20, 12)
+        painter.drawLine(4, 17, 14, 17)
+    elif name == "analysis":
+        path = QPainterPath()
+        path.moveTo(3, 13)
+        path.lineTo(7, 13)
+        path.lineTo(10, 5)
+        path.lineTo(14, 19)
+        path.lineTo(17, 13)
+        path.lineTo(21, 13)
+        painter.drawPath(path)
+    elif name == "startup":
+        painter.drawPolygon(QPolygonF([QPointF(13, 2), QPointF(4, 14), QPointF(12, 14), QPointF(11, 22), QPointF(20, 10), QPointF(12, 10)]))
+    elif name == "virtual":
+        painter.drawRect(QRectF(5, 5, 14, 14))
+        painter.drawRect(QRectF(9, 9, 6, 6))
+        for p in (9, 15):
+            painter.drawLine(p, 2, p, 5)
+            painter.drawLine(p, 19, p, 22)
+            painter.drawLine(2, p, 5, p)
+            painter.drawLine(19, p, 22, p)
+    elif name == "history":
+        painter.drawEllipse(QRectF(4, 4, 16, 16))
+        painter.drawLine(12, 7, 12, 12)
+        painter.drawLine(12, 12, 16, 14)
+    elif name == "settings":
+        painter.drawEllipse(QRectF(9, 9, 6, 6))
+        painter.drawEllipse(QRectF(4, 4, 16, 16))
+        painter.drawLine(12, 2, 12, 4)
+        painter.drawLine(12, 20, 12, 22)
+        painter.drawLine(2, 12, 4, 12)
+        painter.drawLine(20, 12, 22, 12)
+    elif name == "play":
+        painter.setBrush(c)
+        painter.drawPolygon(QPolygonF([QPointF(7, 5), QPointF(19, 12), QPointF(7, 19)]))
+    elif name == "stop":
+        painter.setBrush(c)
+        painter.drawRoundedRect(QRectF(6, 6, 12, 12), 2, 2)
+    elif name == "analyse":
+        painter.drawEllipse(QRectF(4, 4, 12, 12))
+        painter.drawLine(14.5, 14.5, 20, 20)
+    elif name == "trim":
+        # Clean sweep / broom-sparkle icon
+        painter.drawLine(15, 4, 9, 12)
+        painter.drawPolygon(QPolygonF([QPointF(6, 12), QPointF(13, 12), QPointF(16, 20), QPointF(4, 20)]))
+    elif name == "close":
+        painter.drawLine(6, 6, 18, 18)
+        painter.drawLine(18, 6, 6, 18)
+    elif name == "trash":
+        painter.drawLine(4, 7, 20, 7)
+        painter.drawLine(9, 4, 15, 4)
+        painter.drawRoundedRect(QRectF(6, 7, 12, 13), 1.5, 1.5)
+        painter.drawLine(10, 11, 10, 16)
+        painter.drawLine(14, 11, 14, 16)
+    elif name == "refresh":
+        painter.drawArc(QRectF(4, 4, 16, 16), 35 * 16, 290 * 16)
+        painter.drawLine(18, 4, 20, 8)
+        painter.drawLine(20, 8, 16, 9)
+    elif name == "info":
+        painter.drawEllipse(QRectF(3, 3, 18, 18))
+        painter.drawLine(12, 11, 12, 16)
+        painter.drawPoint(12, 7.5)
+    elif name == "folder":
+        path = QPainterPath()
+        path.moveTo(3, 6)
+        path.lineTo(9, 6)
+        path.lineTo(11, 8.5)
+        path.lineTo(21, 8.5)
+        path.lineTo(21, 19)
+        path.lineTo(3, 19)
+        path.closeSubpath()
+        painter.drawPath(path)
+    elif name == "theme":
+        path = QPainterPath()
+        path.addEllipse(QRectF(4, 4, 16, 16))
+        painter.drawPath(path)
+        painter.drawArc(QRectF(8, 7, 8, 10), 90 * 16, 180 * 16)
+    elif name == "bell":
+        path = QPainterPath()
+        path.moveTo(6, 16)
+        path.lineTo(6, 11)
+        path.quadTo(6, 5, 12, 5)
+        path.quadTo(18, 5, 18, 11)
+        path.lineTo(18, 16)
+        path.lineTo(20, 18)
+        path.lineTo(4, 18)
+        path.closeSubpath()
+        painter.drawPath(path)
+        painter.drawLine(10, 20, 14, 20)
+    elif name == "export":
+        painter.drawLine(12, 3, 12, 14)
+        painter.drawLine(8, 10, 12, 14)
+        painter.drawLine(16, 10, 12, 14)
+        painter.drawLine(4, 17, 4, 20)
+        painter.drawLine(4, 20, 20, 20)
+        painter.drawLine(20, 20, 20, 17)
+    elif name == "check_all":
+        painter.drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2)
+        painter.drawLine(8, 12, 11, 15)
+        painter.drawLine(11, 15, 16, 9)
+    elif name == "uncheck_all":
+        painter.drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2)
+        painter.drawLine(8, 12, 16, 12)
+    elif name == "external":
+        painter.drawLine(14, 4, 20, 4)
+        painter.drawLine(20, 4, 20, 10)
+        painter.drawLine(11, 13, 20, 4)
+        painter.drawLine(10, 6, 5, 6)
+        painter.drawLine(5, 6, 5, 19)
+        painter.drawLine(5, 19, 18, 19)
+        painter.drawLine(18, 19, 18, 14)
+    elif name == "shield":
+        path = QPainterPath()
+        path.moveTo(12, 3)
+        path.lineTo(19, 6)
+        path.lineTo(19, 12)
+        path.quadTo(19, 18, 12, 21)
+        path.quadTo(5, 18, 5, 12)
+        path.lineTo(5, 6)
+        path.closeSubpath()
+        painter.drawPath(path)
+    elif name == "disable":
+        painter.drawEllipse(QRectF(4, 4, 16, 16))
+        painter.drawLine(7, 7, 17, 17)
+    elif name == "enable":
+        painter.drawEllipse(QRectF(4, 4, 16, 16))
+        painter.drawLine(8, 12, 11, 15)
+        painter.drawLine(11, 15, 16, 9)
+    elif name == "reset":
+        painter.drawArc(QRectF(4, 4, 16, 16), 145 * 16, -290 * 16)
+        painter.drawLine(4, 5, 4, 9)
+        painter.drawLine(4, 9, 8, 9)
+    elif name == "save":
+        painter.drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2)
+        painter.drawRect(QRectF(8, 4, 8, 5))
+        painter.drawRect(QRectF(8, 13, 8, 7))
+    elif name == "chevron_left":
+        painter.drawLine(14, 6, 8, 12)
+        painter.drawLine(8, 12, 14, 18)
+    elif name == "chevron_right":
+        painter.drawLine(10, 6, 16, 12)
+        painter.drawLine(16, 12, 10, 18)
+
+    painter.end()
+    return QIcon(pix)
+
+
+def create_icon_button(
+    icon_name: str,
+    tooltip: str,
+    color: str = "#F3F4F6",
+    object_name: str = "IconBtn",
+    icon_size: int = 16,
+) -> QPushButton:
+    """Create a square icon-only action button with vector icon and tooltip."""
+    btn = QPushButton()
+    btn.setObjectName(object_name)
+    btn.setIcon(make_vector_icon(icon_name, color=color, size=icon_size))
+    btn.setIconSize(QSize(icon_size, icon_size))
+    btn.setToolTip(tooltip)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setProperty("icon_name", icon_name)
+    btn.setProperty("icon_px", icon_size)
+    return btn
+
+
 class MetricCard(QFrame):
     """Windows 11-inspired rounded KPI card with tooltip and optional progress bar."""
 
@@ -49,14 +246,14 @@ class MetricCard(QFrame):
         super().__init__(parent)
         self.setObjectName("Card")
         self.setMinimumWidth(0)
-        self.setMinimumHeight(100)
+        self.setFixedHeight(96)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         if tooltip:
             self.setToolTip(tooltip)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(5)
+        layout.setContentsMargins(14, 11, 14, 11)
+        layout.setSpacing(4)
 
         self.title_label = QLabel(title.upper())
         self.title_label.setObjectName("CardTitle")
@@ -66,7 +263,7 @@ class MetricCard(QFrame):
 
         self.subtitle_label = QLabel(subtitle)
         self.subtitle_label.setObjectName("MutedText")
-        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setWordWrap(False)
 
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
@@ -98,7 +295,7 @@ class UtilizationRing(QWidget):
         self._percent = 0.0
         self._theme = "dark"
         self._status_text = "Normal"
-        self.setMinimumSize(170, 170)
+        self.setMinimumSize(166, 166)
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme
@@ -107,7 +304,7 @@ class UtilizationRing(QWidget):
     def set_value(self, percent: float, status_text: str = "") -> None:
         self._percent = max(0.0, min(100.0, float(percent)))
         self._status_text = status_text or (
-            "Critical" if self._percent >= 90 else "Elevated" if self._percent >= 80 else "Healthy"
+            "High" if self._percent >= 90 else "Elevated" if self._percent >= 80 else "Healthy"
         )
         self.update()
 
@@ -116,7 +313,7 @@ class UtilizationRing(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        size = min(self.width(), self.height()) - 20
+        size = min(self.width(), self.height()) - 18
         rect = QRectF(
             (self.width() - size) / 2.0,
             (self.height() - size) / 2.0,
@@ -124,12 +321,10 @@ class UtilizationRing(QWidget):
             size,
         )
 
-        # Background track
-        track_pen = QPen(QColor(p["border_strong"]), 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        track_pen = QPen(QColor(p["border_strong"]), 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(track_pen)
         painter.drawArc(rect, 0, 360 * 16)
 
-        # Progress arc
         if self._percent >= 90:
             arc_color = QColor(p["critical"])
         elif self._percent >= 80:
@@ -137,21 +332,20 @@ class UtilizationRing(QWidget):
         else:
             arc_color = QColor(p["accent"])
 
-        arc_pen = QPen(arc_color, 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        arc_pen = QPen(arc_color, 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(arc_pen)
         span_angle = -int((self._percent / 100.0) * 360 * 16)
         painter.drawArc(rect, 90 * 16, span_angle)
 
-        # Center percentage text
         painter.setPen(QColor(p["text_primary"]))
-        val_font = QFont("Segoe UI", 22, QFont.Weight.Bold)
+        val_font = QFont("Segoe UI", 21, QFont.Weight.Bold)
         painter.setFont(val_font)
         painter.drawText(rect.adjusted(0, -10, 0, -10), Qt.AlignmentFlag.AlignCenter, f"{self._percent:.1f}%")
 
         painter.setPen(QColor(p["text_secondary"]))
         sub_font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
         painter.setFont(sub_font)
-        painter.drawText(rect.adjusted(0, 24, 0, 24), Qt.AlignmentFlag.AlignCenter, self._status_text)
+        painter.drawText(rect.adjusted(0, 22, 0, 22), Qt.AlignmentFlag.AlignCenter, self._status_text)
 
 
 class LivePerformanceChart(QFrame):
@@ -170,9 +364,13 @@ class LivePerformanceChart(QFrame):
         layout.setSpacing(6)
 
         header = QHBoxLayout()
-        title = QLabel("REAL-TIME MEMORY, PRESSURE & CPU TELEMETRY")
+        title = QLabel("LIVE ACTIVITY")
         title.setObjectName("CardTitle")
-        self.legend_label = QLabel("Blue: RAM %   |   Cyan: Commit Pressure %   |   Green: CPU %")
+        self.legend_label = QLabel(
+            "<span style='color:#00A8FF'>●</span> RAM &nbsp;&nbsp; "
+            "<span style='color:#22D3EE'>●</span> Commit &nbsp;&nbsp; "
+            "<span style='color:#10B981'>●</span> CPU"
+        )
         self.legend_label.setObjectName("MutedText")
         header.addWidget(title)
         header.addStretch(1)
@@ -180,17 +378,16 @@ class LivePerformanceChart(QFrame):
         layout.addLayout(header)
 
         self.plot = pg.PlotWidget()
-        self.plot.setMinimumHeight(210)
+        self.plot.setMinimumHeight(200)
         self.plot.setYRange(0, 100, padding=0.04)
         self.plot.setMouseEnabled(x=False, y=False)
         self.plot.hideButtons()
-        self.plot.showGrid(x=True, y=True, alpha=0.25)
-        self.plot.setLabel("left", "Utilization (%)")
-        self.plot.setLabel("bottom", "Recent Samples")
+        self.plot.showGrid(x=True, y=True, alpha=0.20)
+        self.plot.setLabel("left", "%")
 
-        self.ram_curve = self.plot.plot(pen=pg.mkPen("#00A8FF", width=2.5))
-        self.commit_curve = self.plot.plot(pen=pg.mkPen("#00E5FF", width=2.0, style=Qt.PenStyle.DashLine))
-        self.cpu_curve = self.plot.plot(pen=pg.mkPen("#00E676", width=2.0))
+        self.ram_curve = self.plot.plot(pen=pg.mkPen("#00A8FF", width=2.4))
+        self.commit_curve = self.plot.plot(pen=pg.mkPen("#22D3EE", width=1.8, style=Qt.PenStyle.DashLine))
+        self.cpu_curve = self.plot.plot(pen=pg.mkPen("#10B981", width=2.0))
 
         layout.addWidget(self.plot)
         self.apply_theme(theme)
@@ -215,106 +412,80 @@ class LivePerformanceChart(QFrame):
 
 
 class SafeOptimizationDialog(QDialog):
-    """
-    User confirmation dialog for the Clear button optimization pipeline.
-    Never automatically closes or trims anything without explicit confirmation.
-    """
+    """User confirmation dialog for the safe optimization pipeline."""
 
-    def __init__(self, plan: dict[str, Any], parent: QWidget | None = None) -> None:
+    def __init__(self, plan: dict[str, Any], parent: QWidget | None = None, theme: str = "dark") -> None:
         super().__init__(parent)
-        self.setWindowTitle("RamRevive — Safe Memory Optimization Review")
-        self.resize(860, 560)
+        self.setWindowTitle("RamRevive — Clean Memory")
+        self.resize(780, 500)
         self.plan = plan
         self.candidates: list[OptimizationCandidate] = plan.get("candidates", [])
         self._action_combos: list[QComboBox] = []
+        p = get_palette(theme)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
 
         stats = plan.get("initial_stats", {})
         avail_gb = stats.get("available", 0) / (1024 ** 3)
         total_gb = max(1, stats.get("total", 1)) / (1024 ** 3)
         pct = stats.get("percent", 0.0)
 
-        header = QLabel("Review Safe Optimization Actions")
+        header = QLabel("Clean Memory")
         header.setObjectName("PageTitle")
         layout.addWidget(header)
 
         summary = QLabel(
-            f"Current Physical RAM: {pct:.1f}% used ({avail_gb:.2f} GB available of {total_gb:.2f} GB). "
-            f"{plan.get('excluded_protected_count', 0)} protected Windows system processes were automatically excluded."
+            f"{pct:.1f}% RAM used  •  {avail_gb:.2f} GB free of {total_gb:.2f} GB  •  Protected system apps excluded"
         )
         summary.setObjectName("MutedText")
-        summary.setWordWrap(True)
         layout.addWidget(summary)
 
-        disclaimer = QFrame()
-        disclaimer.setObjectName("AlertBanner")
-        disclaimer.setProperty("severity", "info")
-        d_layout = QVBoxLayout(disclaimer)
-        d_layout.setContentsMargins(12, 8, 12, 8)
-        d_lbl = QLabel(
-            "Note: Working-set trimming asks Windows to remove resident pages from a process's physical working set. "
-            "It does not guarantee permanent RAM reduction; active apps reload pages as needed. "
-            "Graceful Close sends a normal window close request and will only run on apps you explicitly select."
-        )
-        d_lbl.setWordWrap(True)
-        d_layout.addWidget(d_lbl)
-        layout.addWidget(disclaimer)
-
-        self.self_gc_checkbox = QCheckBox(
-            "Release RamRevive internal temporary objects (Python garbage collection)"
-        )
+        self.self_gc_checkbox = QCheckBox("Free RamRevive temporary cache")
         self.self_gc_checkbox.setChecked(True)
         layout.addWidget(self.self_gc_checkbox)
 
-        self.table = QTableWidget(len(self.candidates), 6)
-        self.table.setHorizontalHeaderLabels(
-            ["Process", "PID", "Working Set", "Score", "Category & Reason", "Action"]
-        )
+        self.table = QTableWidget(len(self.candidates), 4)
+        self.table.setHorizontalHeaderLabels(["Application", "RAM", "Type", "Action"])
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(38)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        header_view = self.table.horizontalHeader()
-        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        hv = self.table.horizontalHeader()
+        hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
 
         for row, cand in enumerate(self.candidates):
             self.table.setItem(row, 0, QTableWidgetItem(cand.name))
-            self.table.setItem(row, 1, QTableWidgetItem(str(cand.pid)))
-            self.table.setItem(row, 2, QTableWidgetItem(f"{cand.ram_mb:.1f} MB"))
-            self.table.setItem(row, 3, QTableWidgetItem(f"{cand.score:.1f}"))
-            self.table.setItem(row, 4, QTableWidgetItem(f"[{cand.category}] {cand.reason}"))
+            self.table.setItem(row, 1, QTableWidgetItem(f"{cand.ram_mb:,.1f} MB"))
+            self.table.setItem(row, 2, QTableWidgetItem(cand.category))
 
             combo = QComboBox()
             combo.addItems(["Skip", "Trim Working Set", "Graceful Close"])
-            # Pre-select Trim Working Set only for top 3 high-RAM non-browser/background or high-score candidates?
-            # Wait: conservative workflow requires user confirmation -> default Trim for top candidates or Skip so user approves!
             combo.setCurrentIndex(1 if row < 3 else 0)
-            self.table.setCellWidget(row, 5, combo)
+            self.table.setCellWidget(row, 3, combo)
             self._action_combos.append(combo)
 
         layout.addWidget(self.table, 1)
 
         btn_row = QHBoxLayout()
-        select_none_btn = QPushButton("Set All to Skip")
-        select_none_btn.clicked.connect(lambda: self._set_all_actions(0))
-        trim_all_btn = QPushButton("Select All for Trim")
+        skip_btn = QPushButton("Skip All")
+        skip_btn.clicked.connect(lambda: self._set_all_actions(0))
+        trim_all_btn = QPushButton("Trim All")
         trim_all_btn.clicked.connect(lambda: self._set_all_actions(1))
 
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = create_icon_button("close", "Cancel", color=p["text_primary"])
         cancel_btn.clicked.connect(self.reject)
 
-        confirm_btn = QPushButton("Execute Approved Actions")
+        confirm_btn = QPushButton("Run")
         confirm_btn.setObjectName("PrimaryButton")
+        confirm_btn.setIcon(make_vector_icon("trim", color="#FFFFFF", size=15))
         confirm_btn.clicked.connect(self.accept)
 
-        btn_row.addWidget(select_none_btn)
+        btn_row.addWidget(skip_btn)
         btn_row.addWidget(trim_all_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(cancel_btn)
@@ -346,14 +517,14 @@ class OptimizationResultDialog(QDialog):
 
     def __init__(self, report: OptimizationReport, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("RamRevive — Verified Optimization Report")
-        self.resize(800, 480)
+        self.setWindowTitle("RamRevive — Results")
+        self.resize(740, 440)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
 
-        title = QLabel("Optimization Complete — Verified Measurements")
+        title = QLabel("Optimization Results")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
 
@@ -361,44 +532,34 @@ class OptimizationResultDialog(QDialog):
         a = report.after_stats
         mb = 1024 * 1024
         summary = QLabel(
-            f"System Available RAM: {b['available'] / mb:.1f} MB -> {a['available'] / mb:.1f} MB "
-            f"(Delta: {report.available_delta_mb:+.1f} MB)  |  "
-            f"Physical RAM Used: {b['percent']:.1f}% -> {a['percent']:.1f}%"
+            f"Available RAM: {b['available'] / mb:,.0f} MB → {a['available'] / mb:,.0f} MB "
+            f"({report.available_delta_mb:+.1f} MB)   •   Used: {b['percent']:.1f}% → {a['percent']:.1f}%"
         )
         summary.setWordWrap(True)
         layout.addWidget(summary)
 
-        table = QTableWidget(len(report.results), 6)
-        table.setHorizontalHeaderLabels(
-            ["Action", "Target", "Status", "Before (MB)", "After (MB)", "Details"]
-        )
+        table = QTableWidget(len(report.results), 5)
+        table.setHorizontalHeaderLabels(["Action", "Target", "Status", "Before (MB)", "After (MB)"])
         table.setAlternatingRowColors(True)
         table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(34)
         hv = table.horizontalHeader()
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hv.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        hv.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
 
         for row, r in enumerate(report.results):
             table.setItem(row, 0, QTableWidgetItem(r.action))
-            target = f"{r.process_name} ({r.pid})" if r.pid else r.process_name
-            table.setItem(row, 1, QTableWidgetItem(target))
-            table.setItem(row, 2, QTableWidgetItem("OK" if r.success else "Failed/Skipped"))
+            table.setItem(row, 1, QTableWidgetItem(r.process_name))
+            table.setItem(row, 2, QTableWidgetItem("Done" if r.success else "Skipped"))
             table.setItem(row, 3, QTableWidgetItem(f"{r.before_mb:.1f}"))
             table.setItem(row, 4, QTableWidgetItem(f"{r.after_mb:.1f}"))
-            table.setItem(row, 5, QTableWidgetItem(r.details))
 
         layout.addWidget(table, 1)
 
-        note_lbl = QLabel(report.note)
-        note_lbl.setObjectName("MutedText")
-        note_lbl.setWordWrap(True)
-        layout.addWidget(note_lbl)
-
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton("Done")
         close_btn.setObjectName("PrimaryButton")
         close_btn.clicked.connect(self.accept)
         btn_box = QHBoxLayout()
@@ -436,9 +597,7 @@ class IconCache:
 
             app = QApplication.instance()
             if app is not None:
-                self._fallback_icon = app.style().standardIcon(
-                    QStyle.StandardPixmap.SP_FileIcon
-                )
+                self._fallback_icon = app.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
             else:
                 self._fallback_icon = QIcon()
         return self._fallback_icon
@@ -454,10 +613,7 @@ class IconCache:
 
 
 class AppCardWidget(QFrame):
-    """
-    Application / Background App card displaying real Windows icon, RAM, CPU,
-    process count, safety badge, selection checkbox, and working action buttons.
-    """
+    """Clean, minimal application card with real icon, RAM/CPU, and icon action buttons."""
 
     selection_changed = Signal(str, bool)
     analyse_requested = Signal(dict)
@@ -471,17 +627,18 @@ class AppCardWidget(QFrame):
         icon_cache: IconCache,
         show_details_btn: bool = False,
         checked: bool = False,
+        theme: str = "dark",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("Card")
         self.app_group = app_group
-        self.setMinimumHeight(84)
-        self.setMaximumHeight(100)
+        self.setFixedHeight(74)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        p = get_palette(theme)
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setContentsMargins(14, 10, 14, 10)
         outer.setSpacing(12)
 
         self.checkbox = QCheckBox()
@@ -489,60 +646,57 @@ class AppCardWidget(QFrame):
         self.checkbox.setEnabled(is_bulk_safe)
         self.checkbox.setChecked(checked and is_bulk_safe)
         if not is_bulk_safe:
-            self.checkbox.setToolTip(str(app_group.get("safety_reason", "Protected or unverified")))
+            self.checkbox.setToolTip(str(app_group.get("safety_reason", "Protected")))
         self.checkbox.toggled.connect(
             lambda state: self.selection_changed.emit(str(app_group["group_key"]), state)
         )
         outer.addWidget(self.checkbox)
 
         icon_lbl = QLabel()
-        icon_lbl.setFixedSize(36, 36)
+        icon_lbl.setFixedSize(34, 34)
         icon_lbl.setPixmap(icon_cache.get_pixmap(app_group.get("exe"), 32))
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         outer.addWidget(icon_lbl)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(3)
+        info_col.setSpacing(2)
 
         title_row = QHBoxLayout()
+        title_row.setSpacing(6)
         app_display = str(app_group.get("app_name", app_group.get("process_name", "App")))
         name_lbl = QLabel(app_display)
         name_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
         name_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         name_lbl.setToolTip(app_display)
-        safety_lbl = QLabel(str(app_group.get("safety_label", "")))
-        safety_lbl.setObjectName("MutedText")
         title_row.addWidget(name_lbl, 1)
-        title_row.addWidget(safety_lbl)
+
+        if app_group.get("protected"):
+            shield_lbl = QLabel()
+            shield_lbl.setPixmap(make_vector_icon("shield", p["success"], 15).pixmap(15, 15))
+            shield_lbl.setToolTip("Protected by Safety Engine")
+            title_row.addWidget(shield_lbl)
 
         proc_count = int(app_group.get("process_count", 1))
-        meta_lbl = QLabel(
-            f"{app_group.get('process_name', '')}  |  PID {app_group.get('primary_pid', '')}  |  "
-            f"Processes: {proc_count}  |  {app_group.get('classification', '')}"
-        )
-        meta_lbl.setObjectName("MutedText")
-        meta_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-
-        pub_exe = str(app_group.get("publisher", "Unknown Publisher"))
-        exe_short = str(app_group.get("exe") or "Path unavailable")
-        path_text = f"{pub_exe}  —  {exe_short}"
-        path_lbl = QLabel(path_text)
-        path_lbl.setObjectName("MutedText")
-        path_lbl.setWordWrap(False)
-        path_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        path_lbl.setToolTip(path_text)
+        proc_word = "process" if proc_count == 1 else "processes"
+        publisher = str(app_group.get("publisher", "")).strip()
+        if publisher and publisher.lower() != "unknown publisher":
+            sub_text = f"{proc_count} {proc_word}  •  {publisher}"
+        else:
+            sub_text = f"{proc_count} {proc_word}"
+        sub_lbl = QLabel(sub_text)
+        sub_lbl.setObjectName("MutedText")
+        sub_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         info_col.addLayout(title_row)
-        info_col.addWidget(meta_lbl)
-        info_col.addWidget(path_lbl)
+        info_col.addWidget(sub_lbl)
         outer.addLayout(info_col, 1)
 
         metrics_col = QVBoxLayout()
+        metrics_col.setSpacing(1)
         metrics_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        ram_lbl = QLabel(f"{app_group.get('ram_mb', 0.0):,.1f} MB")
-        ram_lbl.setStyleSheet("font-size: 15px; font-weight: 700;")
-        priv_mb = float(app_group.get("private_mb", 0.0))
-        cpu_lbl = QLabel(f"Private: {priv_mb:,.1f} MB  |  CPU: {app_group.get('cpu', 0.0):.1f}%")
+        ram_lbl = QLabel(f"{app_group.get('ram_mb', 0.0):,.0f} MB")
+        ram_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+        cpu_lbl = QLabel(f"CPU {app_group.get('cpu', 0.0):.1f}%")
         cpu_lbl.setObjectName("MutedText")
         metrics_col.addWidget(ram_lbl, 0, Qt.AlignmentFlag.AlignRight)
         metrics_col.addWidget(cpu_lbl, 0, Qt.AlignmentFlag.AlignRight)
@@ -551,33 +705,32 @@ class AppCardWidget(QFrame):
         btn_col = QHBoxLayout()
         btn_col.setSpacing(6)
 
-        analyse_btn = QPushButton("ANALYSE")
+        analyse_btn = create_icon_button("analyse", "Analyse memory", color=p["text_primary"])
         analyse_btn.clicked.connect(lambda: self.analyse_requested.emit(self.app_group))
         btn_col.addWidget(analyse_btn)
 
-        trim_btn = QPushButton("CLEAR MEMORY")
-        trim_btn.setEnabled(bool(app_group.get("safe_for_trim", False)))
-        trim_btn.setToolTip(
-            "Request working-set trimming without closing the application."
-            if app_group.get("safe_for_trim")
-            else str(app_group.get("safety_reason", "Protected"))
+        trim_btn = create_icon_button(
+            "trim",
+            "Free unused memory" if app_group.get("safe_for_trim") else str(app_group.get("safety_reason", "Protected")),
+            color=p["accent"] if app_group.get("safe_for_trim") else p["text_muted"],
+            object_name="IconPrimaryBtn" if app_group.get("safe_for_trim") else "IconBtn",
         )
+        trim_btn.setEnabled(bool(app_group.get("safe_for_trim", False)))
         trim_btn.clicked.connect(lambda: self.clear_memory_requested.emit(self.app_group))
         btn_col.addWidget(trim_btn)
 
-        close_btn = QPushButton("CLOSE APP")
-        close_btn.setObjectName("WarningButton")
-        close_btn.setEnabled(bool(app_group.get("safe_for_close", False)))
-        close_btn.setToolTip(
-            "Gracefully close this application."
-            if app_group.get("safe_for_close")
-            else str(app_group.get("safety_reason", "Protected"))
+        close_btn = create_icon_button(
+            "close",
+            "Close app" if app_group.get("safe_for_close") else str(app_group.get("safety_reason", "Protected")),
+            color=p["warning"] if app_group.get("safe_for_close") else p["text_muted"],
+            object_name="IconWarnBtn" if app_group.get("safe_for_close") else "IconBtn",
         )
+        close_btn.setEnabled(bool(app_group.get("safe_for_close", False)))
         close_btn.clicked.connect(lambda: self.close_requested.emit(self.app_group))
         btn_col.addWidget(close_btn)
 
         if show_details_btn:
-            det_btn = QPushButton("DETAILS")
+            det_btn = create_icon_button("info", "View details", color=p["text_secondary"])
             det_btn.clicked.connect(lambda: self.details_requested.emit(self.app_group))
             btn_col.addWidget(det_btn)
 
@@ -593,13 +746,15 @@ class BulkCloseConfirmationDialog(QDialog):
         app_groups: list[dict[str, Any]],
         excluded_note: str,
         parent: QWidget | None = None,
+        theme: str = "dark",
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"RamRevive — {title_text}")
-        self.resize(780, 500)
+        self.resize(680, 460)
+        p = get_palette(theme)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
         title = QLabel(title_text)
@@ -608,44 +763,32 @@ class BulkCloseConfirmationDialog(QDialog):
 
         total_mb = sum(float(g.get("ram_mb", 0.0)) for g in app_groups)
         summary = QLabel(
-            f"Selected eligible applications: {len(app_groups)}  |  "
-            f"Combined working set: {total_mb / 1024.0:.2f} GB ({total_mb:,.1f} MB)"
+            f"{len(app_groups)} app(s) selected  •  {total_mb / 1024.0:.2f} GB ({total_mb:,.0f} MB)"
         )
         summary.setStyleSheet("font-weight: 600;")
         layout.addWidget(summary)
 
-        banner = QFrame()
-        banner.setObjectName("AlertBanner")
-        banner.setProperty("severity", "info")
-        b_l = QVBoxLayout(banner)
-        b_l.setContentsMargins(12, 8, 12, 8)
-        note_lbl = QLabel(
-            f"{excluded_note} Graceful shutdown (WM_CLOSE) will be attempted first so apps can prompt for unsaved work. "
-            "Note: Combined working set is not guaranteed reclaimable physical RAM due to shared pages."
-        )
-        note_lbl.setWordWrap(True)
-        b_l.addWidget(note_lbl)
-        layout.addWidget(banner)
-
-        table = QTableWidget(len(app_groups), 5)
-        table.setHorizontalHeaderLabels(
-            ["Application", "Primary PID", "Processes", "Working Set (MB)", "Classification"]
-        )
+        table = QTableWidget(len(app_groups), 3)
+        table.setHorizontalHeaderLabels(["Application", "Processes", "RAM"])
         table.setAlternatingRowColors(True)
         table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(34)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for row, g in enumerate(app_groups):
             table.setItem(row, 0, QTableWidgetItem(str(g.get("app_name", g.get("process_name")))))
-            table.setItem(row, 1, QTableWidgetItem(str(g.get("primary_pid", ""))))
-            table.setItem(row, 2, QTableWidgetItem(str(g.get("process_count", 1))))
-            table.setItem(row, 3, QTableWidgetItem(f"{g.get('ram_mb', 0.0):,.1f}"))
-            table.setItem(row, 4, QTableWidgetItem(str(g.get("classification", ""))))
+            table.setItem(row, 1, QTableWidgetItem(str(g.get("process_count", 1))))
+            table.setItem(row, 2, QTableWidgetItem(f"{g.get('ram_mb', 0.0):,.0f} MB"))
         layout.addWidget(table, 1)
 
+        note_lbl = QLabel(excluded_note)
+        note_lbl.setObjectName("MutedText")
+        note_lbl.setWordWrap(True)
+        layout.addWidget(note_lbl)
+
         btn_row = QHBoxLayout()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = create_icon_button("close", "Cancel", color=p["text_primary"])
         cancel_btn.clicked.connect(self.reject)
-        confirm_btn = QPushButton("Confirm Graceful Close")
+        confirm_btn = QPushButton("Close Apps")
         confirm_btn.setObjectName("WarningButton")
         confirm_btn.clicked.connect(self.accept)
         btn_row.addStretch(1)
@@ -659,14 +802,14 @@ class ApplicationAnalysisDialog(QDialog):
 
     def __init__(self, analysis: dict[str, Any], parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Memory Analysis — {analysis.get('app_name', '')}")
-        self.resize(560, 340)
+        self.setWindowTitle(f"{analysis.get('app_name', 'App')} — Analysis")
+        self.resize(520, 310)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        title = QLabel(f"{analysis.get('app_name', 'Application')} — Memory Analysis")
+        title = QLabel(str(analysis.get("app_name", "Application")))
         title.setObjectName("PageTitle")
         layout.addWidget(title)
 
@@ -680,13 +823,13 @@ class ApplicationAnalysisDialog(QDialog):
         rec_frame.setProperty("severity", "info")
         rf_l = QVBoxLayout(rec_frame)
         rf_l.setContentsMargins(12, 10, 12, 10)
-        rec_lbl = QLabel(f"Recommendation:\n{analysis.get('recommendation', '')}")
+        rec_lbl = QLabel(str(analysis.get("recommendation", "")))
         rec_lbl.setWordWrap(True)
         rf_l.addWidget(rec_lbl)
         layout.addWidget(rec_frame)
         layout.addStretch(1)
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton("Done")
         close_btn.setObjectName("PrimaryButton")
         close_btn.clicked.connect(self.accept)
         row = QHBoxLayout()
@@ -696,7 +839,7 @@ class ApplicationAnalysisDialog(QDialog):
 
 
 class ProcessDetailsDialog(QDialog):
-    """Advanced process & grouped application diagnostics with history and safe actions."""
+    """Advanced process & grouped application details dialog (full technical info lives here)."""
 
     def __init__(
         self,
@@ -705,15 +848,17 @@ class ProcessDetailsDialog(QDialog):
         icon_cache: IconCache | None = None,
         subprocesses: list[dict[str, Any]] | None = None,
         parent: QWidget | None = None,
+        theme: str = "dark",
     ) -> None:
         super().__init__(parent)
         display_name = proc_info.get("app_name") or proc_info.get("name") or proc_info.get("process_name", "")
-        self.setWindowTitle(f"Process Details — {display_name}")
-        self.resize(760, 540)
+        self.setWindowTitle(f"Details — {display_name}")
+        self.resize(720, 510)
         self.selected_action: str | None = None
+        p = get_palette(theme)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
         hdr = QHBoxLayout()
@@ -736,34 +881,30 @@ class ProcessDetailsDialog(QDialog):
             if ct_raw > 0
             else "Unavailable"
         )
-        ppid_val = proc_info.get("ppid", "-")
         threads_val = proc_info.get("threads", "-")
         handles_val = proc_info.get("handles", "-")
-        if subprocesses and ppid_val == "-":
+        if subprocesses and threads_val == "-":
             threads_val = sum(int(s.get("threads", 0)) for s in subprocesses)
             handles_val = sum(int(s.get("handles", 0)) for s in subprocesses)
-            ppid_val = subprocesses[0].get("ppid", "-")
 
         details_text = (
-            f"Classification: {proc_info.get('classification') or proc_info.get('category', 'Unknown')}   |   "
-            f"Safety: {proc_info.get('safety_label', 'Protected' if proc_info.get('protected') else 'Eligible')}\n"
-            f"Publisher: {proc_info.get('publisher', 'Unknown Publisher')}   |   "
-            f"Status: {proc_info.get('status', 'running')}   |   Created: {ct_str}\n"
-            f"Parent PID: {ppid_val}   |   Threads: {threads_val}   |   Handles: {handles_val}   |   "
-            f"CPU: {proc_info.get('cpu', 0.0):.1f}%\n"
-            f"Working Set: {proc_info.get('ram_mb', 0.0):,.2f} MB   |   "
-            f"Private/USS: {proc_info.get('private_mb', 0.0):,.2f} MB\n"
-            f"Executable: {proc_info.get('exe') or 'Unavailable (Access Denied or Kernel Process)'}"
+            f"Type: {proc_info.get('classification') or proc_info.get('category', 'Unknown')}   •   "
+            f"Publisher: {proc_info.get('publisher', 'Unknown')}   •   Started: {ct_str}\n"
+            f"Working Set: {proc_info.get('ram_mb', 0.0):,.1f} MB   •   "
+            f"Private: {proc_info.get('private_mb', 0.0):,.1f} MB   •   "
+            f"CPU: {proc_info.get('cpu', 0.0):.1f}%   •   Threads: {threads_val}   •   Handles: {handles_val}\n"
+            f"Location: {proc_info.get('exe') or 'System / Restricted'}"
         )
         info_lbl = QLabel(details_text)
         info_lbl.setWordWrap(True)
+        info_lbl.setObjectName("MutedText")
         info_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(info_lbl)
 
         tabs = QTabWidget()
 
         hist_table = QTableWidget(len(trend_rows), 4)
-        hist_table.setHorizontalHeaderLabels(["Timestamp", "Working Set (MB)", "Private (MB)", "CPU %"])
+        hist_table.setHorizontalHeaderLabels(["Time", "RAM (MB)", "Private (MB)", "CPU %"])
         hist_table.verticalHeader().setVisible(False)
         hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for row, item in enumerate(trend_rows):
@@ -771,23 +912,20 @@ class ProcessDetailsDialog(QDialog):
             hist_table.setItem(row, 1, QTableWidgetItem(f"{item.get('working_set', 0):.1f}"))
             hist_table.setItem(row, 2, QTableWidgetItem(f"{item.get('private_bytes', 0):.1f}"))
             hist_table.setItem(row, 3, QTableWidgetItem(f"{item.get('cpu_percent', 0):.1f}"))
-        tabs.addTab(hist_table, "Memory Usage History")
+        tabs.addTab(hist_table, "Memory History")
 
         subs = subprocesses or proc_info.get("subprocesses") or []
-        sub_table = QTableWidget(len(subs), 6)
-        sub_table.setHorizontalHeaderLabels(
-            ["Process", "PID", "PPID", "Working Set (MB)", "Threads", "Handles"]
-        )
+        sub_table = QTableWidget(len(subs), 5)
+        sub_table.setHorizontalHeaderLabels(["Process", "PID", "RAM (MB)", "Threads", "Handles"])
         sub_table.verticalHeader().setVisible(False)
         sub_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for row, sub in enumerate(subs):
             sub_table.setItem(row, 0, QTableWidgetItem(str(sub.get("name", ""))))
             sub_table.setItem(row, 1, QTableWidgetItem(str(sub.get("pid", ""))))
-            sub_table.setItem(row, 2, QTableWidgetItem(str(sub.get("ppid", ""))))
-            sub_table.setItem(row, 3, QTableWidgetItem(f"{sub.get('ram_mb', 0.0):.1f}"))
-            sub_table.setItem(row, 4, QTableWidgetItem(str(sub.get("threads", 0))))
-            sub_table.setItem(row, 5, QTableWidgetItem(str(sub.get("handles", 0))))
-        tabs.addTab(sub_table, f"Related Subprocesses ({len(subs)})")
+            sub_table.setItem(row, 2, QTableWidgetItem(f"{sub.get('ram_mb', 0.0):.1f}"))
+            sub_table.setItem(row, 3, QTableWidgetItem(str(sub.get("threads", 0))))
+            sub_table.setItem(row, 4, QTableWidgetItem(str(sub.get("handles", 0))))
+        tabs.addTab(sub_table, f"Processes ({len(subs)})")
 
         layout.addWidget(tabs, 1)
 
@@ -796,21 +934,34 @@ class ProcessDetailsDialog(QDialog):
         can_trim = bool(proc_info.get("safe_for_trim", not is_prot))
         can_close = bool(proc_info.get("safe_for_close", not is_prot))
 
-        trim_btn = QPushButton("Clear Memory (Trim Working Set)")
+        trim_btn = create_icon_button(
+            "trim",
+            "Free unused memory (trim working set)",
+            color=p["accent"] if can_trim else p["text_muted"],
+            object_name="IconPrimaryBtn" if can_trim else "IconBtn",
+        )
         trim_btn.setEnabled(can_trim)
         trim_btn.clicked.connect(lambda: self._choose("trim"))
 
-        close_proc_btn = QPushButton("Graceful Close App")
-        close_proc_btn.setObjectName("WarningButton")
+        close_proc_btn = create_icon_button(
+            "close",
+            "Graceful close",
+            color=p["warning"] if can_close else p["text_muted"],
+            object_name="IconWarnBtn" if can_close else "IconBtn",
+        )
         close_proc_btn.setEnabled(can_close)
         close_proc_btn.clicked.connect(lambda: self._choose("close"))
 
-        force_btn = QPushButton("Force Close (Unsafe)")
-        force_btn.setObjectName("DangerButton")
+        force_btn = create_icon_button(
+            "trash",
+            "Force terminate (unsaved work may be lost)",
+            color=p["critical"] if (can_close and not is_prot) else p["text_muted"],
+            object_name="IconDangerBtn" if (can_close and not is_prot) else "IconBtn",
+        )
         force_btn.setEnabled(can_close and not is_prot)
         force_btn.clicked.connect(self._confirm_force_close)
 
-        done_btn = QPushButton("Close")
+        done_btn = QPushButton("Done")
         done_btn.setObjectName("PrimaryButton")
         done_btn.clicked.connect(self.reject)
 
@@ -825,8 +976,7 @@ class ProcessDetailsDialog(QDialog):
         first = QMessageBox.warning(
             self,
             "Force Close Warning",
-            "Force closing terminates the process immediately without saving open files or state.\n"
-            "Unsaved work may be permanently lost. Continue?",
+            "Force closing terminates immediately without saving open files.\nContinue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -834,8 +984,8 @@ class ProcessDetailsDialog(QDialog):
             return
         second = QMessageBox.critical(
             self,
-            "Final Confirmation Required",
-            "Are you completely sure you want to force-terminate this eligible application?",
+            "Final Confirmation",
+            "Force-terminate this process now?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

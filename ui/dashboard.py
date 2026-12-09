@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -67,6 +67,8 @@ from ui.components import (
     ProcessDetailsDialog,
     SafeOptimizationDialog,
     UtilizationRing,
+    create_icon_button,
+    make_vector_icon,
 )
 from ui.styles import get_palette, get_stylesheet
 
@@ -161,15 +163,15 @@ class RamReviveMainWindow(QMainWindow):
     """Main RamRevive Windows 11-style application window."""
 
     PAGE_META = [
-        ("Dashboard", "Real-time physical RAM, commit, pagefile, and CPU telemetry"),
-        ("Applications", "Grouped running user applications with icons and safe controls"),
-        ("Background Apps", "Classification, bulk trimming, and safe background cleanup"),
-        ("Process Manager", "Full Windows process inspection, sorting, and diagnostics"),
-        ("Memory Analysis", "Multi-sample memory pressure, leak trend, and workload insights"),
-        ("Startup Manager", "Windows sign-in registry and startup folder entry control"),
-        ("Virtual Memory", "Commit charge, page-file status, and Windows virtual memory tools"),
-        ("Performance History", "Recorded telemetry trends, optimization logs, and CSV export"),
-        ("Settings", "Appearance, monitoring, safety exclusions, history, and diagnostics"),
+        ("Dashboard", "Live memory and CPU"),
+        ("Applications", "Running user apps"),
+        ("Background Apps", "Background and system services"),
+        ("Process Manager", "All active processes"),
+        ("Memory Analysis", "Usage insights and trends"),
+        ("Startup Manager", "Apps launched at sign-in"),
+        ("Virtual Memory", "Commit and pagefile status"),
+        ("Performance History", "Usage trends and activity logs"),
+        ("Settings", "Theme, alerts, and safety"),
     ]
 
     def __init__(self, base_dir: Path) -> None:
@@ -200,8 +202,10 @@ class RamReviveMainWindow(QMainWindow):
         self._selected_app_keys: set[str] = set()
         self._selected_bg_keys: set[str] = set()
         self._last_alert_time: float = 0.0
-        self._active_alert_text: str = "No active memory pressure alerts."
+        self._active_alert_text: str = "No active memory alerts."
         self._really_quit = False
+        self._themed_buttons: list[tuple[QPushButton, str, str]] = []
+        self._nav_icon_names: list[str] = []
 
         self.setWindowTitle("RamRevive — Smarter Memory. Faster Performance.")
         self.resize(1366, 820)
@@ -256,16 +260,17 @@ class RamReviveMainWindow(QMainWindow):
         brand_col.setSpacing(1)
         self.brand_lbl = QLabel("RamRevive")
         self.brand_lbl.setStyleSheet("font-size: 17px; font-weight: 700;")
-        self.tagline_lbl = QLabel("Smarter Memory & Speed")
+        self.tagline_lbl = QLabel("Memory Suite")
         self.tagline_lbl.setObjectName("MutedText")
         self.tagline_lbl.setStyleSheet("font-size: 10px;")
-        self.tagline_lbl.setToolTip("Smarter Memory. Faster Performance.")
         brand_col.addWidget(self.brand_lbl)
         brand_col.addWidget(self.tagline_lbl)
 
-        self.collapse_btn = QPushButton("<<")
-        self.collapse_btn.setFixedWidth(30)
-        self.collapse_btn.setToolTip("Collapse or expand navigation sidebar")
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
+        self.collapse_btn = create_icon_button(
+            "chevron_left", "Collapse or expand sidebar", color=p_init["text_secondary"], icon_size=16
+        )
+        self._themed_buttons.append((self.collapse_btn, "chevron_left", "text_secondary"))
         self.collapse_btn.clicked.connect(self._toggle_sidebar)
 
         brand_row.addWidget(self.logo_lbl)
@@ -274,38 +279,39 @@ class RamReviveMainWindow(QMainWindow):
         sb_layout.addLayout(brand_row)
         sb_layout.addSpacing(10)
 
-        style = self.style()
         nav_specs = [
-            ("Dashboard", QStyle.StandardPixmap.SP_DesktopIcon),
-            ("Applications", QStyle.StandardPixmap.SP_ComputerIcon),
-            ("Background Apps", QStyle.StandardPixmap.SP_DriveHDIcon),
-            ("Process Manager", QStyle.StandardPixmap.SP_FileDialogDetailedView),
-            ("Memory Analysis", QStyle.StandardPixmap.SP_MessageBoxInformation),
-            ("Startup Manager", QStyle.StandardPixmap.SP_MediaPlay),
-            ("Virtual Memory", QStyle.StandardPixmap.SP_DriveNetIcon),
-            ("Performance History", QStyle.StandardPixmap.SP_DialogSaveButton),
-            ("Settings", QStyle.StandardPixmap.SP_FileDialogContentsView),
+            ("Dashboard", "dashboard"),
+            ("Applications", "apps"),
+            ("Background Apps", "background"),
+            ("Process Manager", "processes"),
+            ("Memory Analysis", "analysis"),
+            ("Startup Manager", "startup"),
+            ("Virtual Memory", "virtual"),
+            ("Performance History", "history"),
+            ("Settings", "settings"),
         ]
         self.nav_buttons: list[QPushButton] = []
         self._nav_labels = [lbl for lbl, _ in nav_specs]
-        for idx, (label, sp) in enumerate(nav_specs):
+        self._nav_icon_names = [icon_name for _, icon_name in nav_specs]
+        for idx, (label, icon_name) in enumerate(nav_specs):
             btn = QPushButton(f"  {label}")
-            btn.setIcon(style.standardIcon(sp))
+            btn.setIcon(make_vector_icon(icon_name, p_init["text_secondary"], 18))
+            btn.setIconSize(QSize(18, 18))
             btn.setObjectName("NavButton")
             btn.setCheckable(True)
-            btn.setToolTip(f"{label}: {self.PAGE_META[idx][1]}")
+            btn.setToolTip(label)
             btn.clicked.connect(lambda checked=False, i=idx: self._switch_page(i))
             sb_layout.addWidget(btn)
             self.nav_buttons.append(btn)
 
         sb_layout.addStretch(1)
 
-        admin_status = "Administrator" if is_admin() else "Standard User"
-        self.priv_label = QLabel(f"Session: {admin_status}")
+        admin_status = "Admin" if is_admin() else "Standard"
+        self.priv_label = QLabel(admin_status)
         self.priv_label.setObjectName("MutedText")
         sb_layout.addWidget(self.priv_label)
 
-        self.protected_badge = QLabel("Safety Engine Active")
+        self.protected_badge = QLabel("Protected")
         self.protected_badge.setObjectName("BadgeProtected")
         self.protected_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sb_layout.addWidget(self.protected_badge)
@@ -321,10 +327,10 @@ class RamReviveMainWindow(QMainWindow):
         # Top navigation bar
         topbar = QFrame()
         topbar.setObjectName("TopBar")
-        topbar.setMinimumHeight(68)
+        topbar.setMinimumHeight(62)
         tb_layout = QHBoxLayout(topbar)
         tb_layout.setContentsMargins(20, 10, 20, 10)
-        tb_layout.setSpacing(10)
+        tb_layout.setSpacing(8)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
@@ -336,28 +342,30 @@ class RamReviveMainWindow(QMainWindow):
         title_col.addWidget(self.page_subtitle)
         tb_layout.addLayout(title_col, 1)
 
-        self.notif_btn = QPushButton("Alerts: 0")
-        self.notif_btn.setToolTip("View current memory pressure notifications")
+        self.notif_btn = create_icon_button("bell", "No active alerts", color=p_init["text_secondary"], icon_size=16)
+        self._themed_buttons.append((self.notif_btn, "bell", "text_secondary"))
         self.notif_btn.clicked.connect(self._show_notifications_popup)
         tb_layout.addWidget(self.notif_btn)
 
-        self.monitor_pill = QLabel("Monitoring: Stopped")
+        self.monitor_pill = QLabel("Paused")
         self.monitor_pill.setObjectName("StatusPill")
         self.monitor_pill.setProperty("active", "false")
         tb_layout.addWidget(self.monitor_pill)
 
-        self.theme_quick_btn = QPushButton("Theme")
-        self.theme_quick_btn.setToolTip("Cycle Dark / Light / System theme")
+        self.theme_quick_btn = create_icon_button(
+            "theme", "Switch theme (Dark / Light / System)", color=p_init["text_primary"], icon_size=16
+        )
+        self._themed_buttons.append((self.theme_quick_btn, "theme", "text_primary"))
         self.theme_quick_btn.clicked.connect(self._cycle_theme_quick)
         tb_layout.addWidget(self.theme_quick_btn)
 
-        self.refresh_top_btn = QPushButton("Refresh")
-        self.refresh_top_btn.setToolTip("Refresh system metrics and process lists")
+        self.refresh_top_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"], icon_size=16)
+        self._themed_buttons.append((self.refresh_top_btn, "refresh", "text_primary"))
         self.refresh_top_btn.clicked.connect(self.refresh_all_live)
         tb_layout.addWidget(self.refresh_top_btn)
 
-        self.settings_shortcut_btn = QPushButton("Settings")
-        self.settings_shortcut_btn.setToolTip("Open RamRevive Settings")
+        self.settings_shortcut_btn = create_icon_button("settings", "Settings", color=p_init["text_primary"], icon_size=16)
+        self._themed_buttons.append((self.settings_shortcut_btn, "settings", "text_primary"))
         self.settings_shortcut_btn.clicked.connect(lambda: self._switch_page(8))
         tb_layout.addWidget(self.settings_shortcut_btn)
 
@@ -381,22 +389,31 @@ class RamReviveMainWindow(QMainWindow):
 
     def _toggle_sidebar(self) -> None:
         self._sidebar_collapsed = not self._sidebar_collapsed
+        p = get_palette(self.config_manager.config.get("theme", "dark"))
         if self._sidebar_collapsed:
             self.sidebar.setFixedWidth(68)
             self.brand_lbl.setVisible(False)
             self.tagline_lbl.setVisible(False)
             self.priv_label.setVisible(False)
             self.protected_badge.setVisible(False)
-            self.collapse_btn.setText(">>")
-            for btn in self.nav_buttons:
+            self.collapse_btn.setIcon(make_vector_icon("chevron_right", p["text_secondary"], 16))
+            for idx, btn in enumerate(self.nav_buttons):
                 btn.setText("")
+                self._themed_buttons = [
+                    (b, "chevron_right" if b is self.collapse_btn else n, r)
+                    for b, n, r in self._themed_buttons
+                ]
         else:
             self.sidebar.setFixedWidth(232)
             self.brand_lbl.setVisible(True)
             self.tagline_lbl.setVisible(True)
             self.priv_label.setVisible(True)
             self.protected_badge.setVisible(True)
-            self.collapse_btn.setText("<<")
+            self.collapse_btn.setIcon(make_vector_icon("chevron_left", p["text_secondary"], 16))
+            self._themed_buttons = [
+                (b, "chevron_left" if b is self.collapse_btn else n, r)
+                for b, n, r in self._themed_buttons
+            ]
             for btn, label in zip(self.nav_buttons, self._nav_labels):
                 btn.setText(f"  {label}")
 
@@ -425,7 +442,7 @@ class RamReviveMainWindow(QMainWindow):
         ab_layout.setContentsMargins(14, 10, 14, 10)
         self.dash_alert_label = QLabel("")
         self.dash_alert_label.setWordWrap(True)
-        ab_btn = QPushButton("Open Memory Analysis")
+        ab_btn = QPushButton("View Analysis")
         ab_btn.clicked.connect(lambda: self._switch_page(4))
         ab_layout.addWidget(self.dash_alert_label, 1)
         ab_layout.addWidget(ab_btn)
@@ -438,27 +455,39 @@ class RamReviveMainWindow(QMainWindow):
         act_layout.setContentsMargins(14, 10, 14, 10)
         act_layout.setSpacing(8)
 
-        self.start_btn = QPushButton("Start Monitoring")
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
+
+        self.start_btn = QPushButton(" Start")
         self.start_btn.setObjectName("SuccessButton")
+        self.start_btn.setIcon(make_vector_icon("play", "#041B12", 14))
+        self.start_btn.setToolTip("Start live monitoring")
         self.start_btn.clicked.connect(self.start_monitoring)
 
-        self.stop_btn = QPushButton("Stop Monitoring")
+        self.stop_btn = QPushButton(" Stop")
         self.stop_btn.setObjectName("DangerButton")
+        self.stop_btn.setIcon(make_vector_icon("stop", "#FFFFFF", 14))
+        self.stop_btn.setToolTip("Stop monitoring")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop_monitoring)
 
-        self.analyse_btn = QPushButton("Analyse Memory")
+        self.analyse_btn = QPushButton(" Analyse")
         self.analyse_btn.setObjectName("PrimaryButton")
+        self.analyse_btn.setIcon(make_vector_icon("analyse", "#FFFFFF", 15))
+        self.analyse_btn.setToolTip("Analyse memory usage")
         self.analyse_btn.clicked.connect(self.run_analysis_action)
 
-        self.clear_btn = QPushButton("Clear Memory")
+        self.clear_btn = QPushButton(" Clean RAM")
         self.clear_btn.setObjectName("WarningButton")
+        self.clear_btn.setIcon(make_vector_icon("trim", "#1A1002", 15))
+        self.clear_btn.setToolTip("Safely clean unused memory")
         self.clear_btn.clicked.connect(self.run_clear_workflow)
 
-        dash_refresh_btn = QPushButton("Refresh")
+        dash_refresh_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"], icon_size=16)
+        self._themed_buttons.append((dash_refresh_btn, "refresh", "text_primary"))
         dash_refresh_btn.clicked.connect(self.refresh_all_live)
 
-        tm_dash_btn = QPushButton("Open Task Manager")
+        tm_dash_btn = create_icon_button("external", "Open Task Manager", color=p_init["text_primary"], icon_size=16)
+        self._themed_buttons.append((tm_dash_btn, "external", "text_primary"))
         tm_dash_btn.clicked.connect(lambda: self._launch_win_tool("taskmgr"))
 
         act_layout.addWidget(self.start_btn)
@@ -470,40 +499,40 @@ class RamReviveMainWindow(QMainWindow):
         act_layout.addWidget(tm_dash_btn)
         layout.addWidget(action_bar)
 
-        # 8 Core Metric Cards (4x2 grid) with metric definition tooltips
+        # 8 Core Metric Cards (4x2 grid)
         grid = QGridLayout()
         grid.setSpacing(10)
         self.card_total = MetricCard(
-            "Total Physical RAM", "-- GB", "Installed hardware capacity",
-            "Total usable physical memory reported by Win32 GlobalMemoryStatusEx.",
+            "Total RAM", "-- GB", "Installed",
+            "Total usable physical memory.",
         )
         self.card_used = MetricCard(
-            "Used RAM", "-- GB", "Physical Total - Available",
-            "Physical RAM currently occupied (PhysicalTotal - PhysicalAvailable).",
+            "Used RAM", "-- GB", "--% used",
+            "Physical RAM currently in use.",
         )
         self.card_avail = MetricCard(
-            "Available RAM", "-- GB", "Free + reclaimable standby",
-            "Memory immediately available for allocation without paging to disk.",
+            "Available", "-- GB", "Ready to use",
+            "Memory immediately available for apps.",
         )
         self.card_cpu = MetricCard(
-            "CPU Utilization", "-- %", "System processor load",
-            "Aggregate processor utilization across all logical CPU cores.",
+            "CPU", "-- %", "Processor load",
+            "Overall processor utilization.",
         )
         self.card_commit = MetricCard(
-            "Commit Usage", "-- GB", "Commit Total / Limit",
-            "Virtual memory committed by processes relative to Physical RAM + Pagefile commit limit.",
+            "Commit", "-- GB", "Allocated",
+            "Virtual memory committed across apps and system.",
         )
         self.card_pagefile = MetricCard(
-            "Pagefile Usage", "-- %", "Paging file utilization",
-            "Current pagefile backing usage. Shows N/A if counters are unavailable.",
+            "Pagefile", "-- %", "Virtual backing",
+            "Windows pagefile utilization.",
         )
         self.card_procs = MetricCard(
-            "Active Processes", "--", "Running OS processes",
-            "Total active processes reported by Windows performance info.",
+            "Processes", "--", "Running",
+            "Active Windows processes.",
         )
         self.card_uptime = MetricCard(
-            "System Uptime", "--", "Time since last Windows boot",
-            "Elapsed time since the last system startup.",
+            "Uptime", "--", "Since last boot",
+            "Time since Windows started.",
         )
 
         cards = [
@@ -530,13 +559,13 @@ class RamReviveMainWindow(QMainWindow):
         g_layout = QVBoxLayout(gauge_card)
         g_layout.setContentsMargins(14, 12, 14, 12)
         g_layout.setSpacing(6)
-        g_title = QLabel("MEMORY UTILIZATION")
+        g_title = QLabel("RAM USAGE")
         g_title.setObjectName("CardTitle")
         self.util_ring = UtilizationRing()
-        self.cache_summary_label = QLabel("System Cache: -- GB")
+        self.cache_summary_label = QLabel("Cached: -- GB")
         self.cache_summary_label.setObjectName("MutedText")
         self.cache_summary_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.app_counts_label = QLabel("User Apps: --  |  Background: --")
+        self.app_counts_label = QLabel("Apps: --  •  Background: --")
         self.app_counts_label.setObjectName("MutedText")
         self.app_counts_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         g_layout.addWidget(g_title)
@@ -560,11 +589,13 @@ class RamReviveMainWindow(QMainWindow):
         t_layout = QVBoxLayout(top_card)
         t_layout.setContentsMargins(14, 12, 14, 12)
         t_hdr = QHBoxLayout()
-        t_title = QLabel("TOP MEMORY APPLICATIONS")
+        t_title = QLabel("TOP APPS")
         t_title.setObjectName("CardTitle")
-        view_apps_btn = QPushButton("Open Applications")
+        view_apps_btn = create_icon_button("apps", "Open Applications", color=p_init["text_secondary"], icon_size=15)
+        self._themed_buttons.append((view_apps_btn, "apps", "text_secondary"))
         view_apps_btn.clicked.connect(lambda: self._switch_page(1))
-        view_pm_btn = QPushButton("Process Manager")
+        view_pm_btn = create_icon_button("processes", "Open Process Manager", color=p_init["text_secondary"], icon_size=15)
+        self._themed_buttons.append((view_pm_btn, "processes", "text_secondary"))
         view_pm_btn.clicked.connect(lambda: self._switch_page(3))
         t_hdr.addWidget(t_title)
         t_hdr.addStretch(1)
@@ -572,24 +603,28 @@ class RamReviveMainWindow(QMainWindow):
         t_hdr.addWidget(view_pm_btn)
         t_layout.addLayout(t_hdr)
 
-        self.dash_top_table = QTableWidget(0, 5)
-        self.dash_top_table.setHorizontalHeaderLabels(
-            ["Application", "Primary PID", "Processes", "Working Set", "Classification"]
-        )
+        self.dash_top_table = QTableWidget(0, 4)
+        self.dash_top_table.setHorizontalHeaderLabels(["Application", "Processes", "RAM", "Type"])
         self.dash_top_table.verticalHeader().setVisible(False)
-        self.dash_top_table.verticalHeader().setDefaultSectionSize(34)
-        self.dash_top_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.dash_top_table.setMinimumHeight(185)
+        self.dash_top_table.verticalHeader().setDefaultSectionSize(36)
+        self.dash_top_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.dash_top_table.setShowGrid(False)
+        dhv = self.dash_top_table.horizontalHeader()
+        dhv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        dhv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        dhv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        dhv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.dash_top_table.setMinimumHeight(190)
         t_layout.addWidget(self.dash_top_table)
 
         hw_card = QFrame()
         hw_card.setObjectName("Card")
-        hw_card.setFixedWidth(310)
+        hw_card.setFixedWidth(290)
         hw_layout = QVBoxLayout(hw_card)
         hw_layout.setContentsMargins(14, 12, 14, 12)
-        hw_title = QLabel("SYSTEM OVERVIEW")
+        hw_title = QLabel("SYSTEM")
         hw_title.setObjectName("CardTitle")
-        self.hw_label = QLabel("Loading system hardware details...")
+        self.hw_label = QLabel("Loading...")
         self.hw_label.setObjectName("MutedText")
         self.hw_label.setWordWrap(True)
         hw_layout.addWidget(hw_title)
@@ -611,17 +646,19 @@ class RamReviveMainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         filter_row = QHBoxLayout()
         self.app_search = QLineEdit()
-        self.app_search.setPlaceholderText("Search running user applications by name, PID, or path...")
+        self.app_search.setPlaceholderText("Search apps...")
         self.app_search.textChanged.connect(self._render_applications_list)
 
         self.app_sort = QComboBox()
-        self.app_sort.addItems(["Sort: RAM (High to Low)", "Sort: Private Memory", "Sort: CPU %", "Sort: Name"])
+        self.app_sort.addItems(["RAM", "Private RAM", "CPU", "Name"])
         self.app_sort.currentIndexChanged.connect(self._render_applications_list)
 
-        refresh_btn = QPushButton("Refresh")
+        refresh_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"])
+        self._themed_buttons.append((refresh_btn, "refresh", "text_primary"))
         refresh_btn.clicked.connect(self._refresh_processes_async)
 
         filter_row.addWidget(self.app_search, 1)
@@ -632,26 +669,36 @@ class RamReviveMainWindow(QMainWindow):
         bulk_card = QFrame()
         bulk_card.setObjectName("Card")
         b_layout = QHBoxLayout(bulk_card)
-        b_layout.setContentsMargins(14, 10, 14, 10)
+        b_layout.setContentsMargins(14, 9, 14, 9)
         b_layout.setSpacing(8)
 
-        self.app_sel_summary = QLabel("Selected: 0  |  0.00 GB")
+        self.app_sel_summary = QLabel("0 selected  •  0.00 GB")
         self.app_sel_summary.setStyleSheet("font-weight: 600;")
 
-        sel_all_btn = QPushButton("Select All Eligible")
+        sel_all_btn = create_icon_button("check_all", "Select all eligible", color=p_init["text_primary"])
+        self._themed_buttons.append((sel_all_btn, "check_all", "text_primary"))
         sel_all_btn.clicked.connect(lambda: self._bulk_select_apps(True))
-        desel_btn = QPushButton("Deselect All")
+
+        desel_btn = create_icon_button("uncheck_all", "Deselect all", color=p_init["text_secondary"])
+        self._themed_buttons.append((desel_btn, "uncheck_all", "text_secondary"))
         desel_btn.clicked.connect(lambda: self._bulk_select_apps(False))
 
-        trim_sel_apps_btn = QPushButton("Trim Selected")
+        trim_sel_apps_btn = QPushButton(" Clean")
+        trim_sel_apps_btn.setObjectName("PrimaryButton")
+        trim_sel_apps_btn.setIcon(make_vector_icon("trim", "#FFFFFF", 14))
+        trim_sel_apps_btn.setToolTip("Trim memory on selected apps")
         trim_sel_apps_btn.clicked.connect(self._trim_selected_user_apps)
 
-        clear_sel_btn = QPushButton("Close Selected Apps")
+        clear_sel_btn = QPushButton(" Close")
         clear_sel_btn.setObjectName("WarningButton")
+        clear_sel_btn.setIcon(make_vector_icon("close", "#1A1002", 14))
+        clear_sel_btn.setToolTip("Close selected apps")
         clear_sel_btn.clicked.connect(self._close_selected_user_apps)
 
-        term_all_btn = QPushButton("Close All Eligible User Apps")
+        term_all_btn = QPushButton(" Close All")
         term_all_btn.setObjectName("DangerButton")
+        term_all_btn.setIcon(make_vector_icon("trash", "#FFFFFF", 14))
+        term_all_btn.setToolTip("Close all eligible user apps")
         term_all_btn.clicked.connect(self._terminate_all_user_apps)
 
         b_layout.addWidget(self.app_sel_summary, 1)
@@ -676,23 +723,21 @@ class RamReviveMainWindow(QMainWindow):
         scroll.viewport().setAutoFillBackground(False)
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.app_cards_container)
-        self.app_tabs.addTab(scroll, "Application Cards")
+        self.app_tabs.addTab(scroll, "Cards")
 
-        self.app_table = QTableWidget(0, 8)
-        self.app_table.setHorizontalHeaderLabels(
-            ["Application", "PID", "RAM (MB)", "Private (MB)", "CPU %", "Status", "Processes", "Actions"]
-        )
+        self.app_table = QTableWidget(0, 5)
+        self.app_table.setHorizontalHeaderLabels(["Application", "RAM", "CPU", "Processes", "Actions"])
         self.app_table.setAlternatingRowColors(True)
         self.app_table.verticalHeader().setVisible(False)
-        self.app_table.verticalHeader().setDefaultSectionSize(40)
+        self.app_table.verticalHeader().setDefaultSectionSize(42)
         self.app_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.app_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.app_table.setShowGrid(False)
         hv = self.app_table.horizontalHeader()
-        for c in range(7):
-            hv.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hv.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
-        self.app_tabs.addTab(self.app_table, "Table View")
+        for c in (1, 2, 3, 4):
+            hv.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.app_tabs.addTab(self.app_table, "Table")
 
         layout.addWidget(self.app_tabs, 1)
         return page
@@ -705,16 +750,17 @@ class RamReviveMainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         filter_row = QHBoxLayout()
         self.bg_search = QLineEdit()
-        self.bg_search.setPlaceholderText("Search background apps, services, publishers, paths...")
+        self.bg_search.setPlaceholderText("Search background apps...")
         self.bg_search.textChanged.connect(self._render_background_views)
 
         self.bg_class_filter = QComboBox()
         self.bg_class_filter.addItems(
             [
-                "All Background & System",
+                "All Background",
                 "User Application",
                 "Background User Application",
                 "Startup Application",
@@ -727,14 +773,15 @@ class RamReviveMainWindow(QMainWindow):
         self.bg_class_filter.currentIndexChanged.connect(self._render_background_views)
 
         self.bg_sort = QComboBox()
-        self.bg_sort.addItems(["Sort: RAM (High to Low)", "Sort: CPU %", "Sort: Application Name"])
+        self.bg_sort.addItems(["RAM", "CPU", "Name"])
         self.bg_sort.currentIndexChanged.connect(self._render_background_views)
 
-        self.bg_group_chk = QCheckBox("Group by Application")
+        self.bg_group_chk = QCheckBox("Group")
         self.bg_group_chk.setChecked(True)
         self.bg_group_chk.toggled.connect(self._render_background_views)
 
-        refresh_btn = QPushButton("Refresh")
+        refresh_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"])
+        self._themed_buttons.append((refresh_btn, "refresh", "text_primary"))
         refresh_btn.clicked.connect(self._refresh_processes_async)
 
         filter_row.addWidget(self.bg_search, 1)
@@ -747,27 +794,36 @@ class RamReviveMainWindow(QMainWindow):
         bulk_card = QFrame()
         bulk_card.setObjectName("Card")
         b_layout = QHBoxLayout(bulk_card)
-        b_layout.setContentsMargins(14, 10, 14, 10)
+        b_layout.setContentsMargins(14, 9, 14, 9)
         b_layout.setSpacing(8)
 
-        self.bg_sel_summary = QLabel("Selected: 0  |  Combined working set: 0.00 GB")
+        self.bg_sel_summary = QLabel("0 selected  •  0.00 GB")
         self.bg_sel_summary.setStyleSheet("font-weight: 600;")
 
-        sel_all_btn = QPushButton("Select All Eligible")
+        sel_all_btn = create_icon_button("check_all", "Select all eligible", color=p_init["text_primary"])
+        self._themed_buttons.append((sel_all_btn, "check_all", "text_primary"))
         sel_all_btn.clicked.connect(lambda: self._bulk_select_bg(True))
-        desel_btn = QPushButton("Deselect All")
+
+        desel_btn = create_icon_button("uncheck_all", "Deselect all", color=p_init["text_secondary"])
+        self._themed_buttons.append((desel_btn, "uncheck_all", "text_secondary"))
         desel_btn.clicked.connect(lambda: self._bulk_select_bg(False))
 
-        trim_bg_btn = QPushButton("Trim Selected Memory")
+        trim_bg_btn = QPushButton(" Clean")
         trim_bg_btn.setObjectName("PrimaryButton")
+        trim_bg_btn.setIcon(make_vector_icon("trim", "#FFFFFF", 14))
+        trim_bg_btn.setToolTip("Trim selected background apps")
         trim_bg_btn.clicked.connect(self._trim_selected_background_apps)
 
-        clear_bg_btn = QPushButton("Close Selected Apps")
+        clear_bg_btn = QPushButton(" Close")
         clear_bg_btn.setObjectName("WarningButton")
+        clear_bg_btn.setIcon(make_vector_icon("close", "#1A1002", 14))
+        clear_bg_btn.setToolTip("Close selected background apps")
         clear_bg_btn.clicked.connect(self._close_selected_background_apps)
 
-        close_all_user_btn = QPushButton("Close All Eligible User Apps")
+        close_all_user_btn = QPushButton(" Close All")
         close_all_user_btn.setObjectName("DangerButton")
+        close_all_user_btn.setIcon(make_vector_icon("trash", "#FFFFFF", 14))
+        close_all_user_btn.setToolTip("Close all eligible user apps")
         close_all_user_btn.clicked.connect(self._terminate_all_user_apps)
 
         b_layout.addWidget(self.bg_sel_summary, 1)
@@ -792,20 +848,22 @@ class RamReviveMainWindow(QMainWindow):
         cards_scroll.viewport().setAutoFillBackground(False)
         cards_scroll.setWidgetResizable(True)
         cards_scroll.setWidget(self.bg_cards_container)
-        self.bg_tabs.addTab(cards_scroll, "Card View")
+        self.bg_tabs.addTab(cards_scroll, "Cards")
 
-        self.bg_table = QTableWidget(0, 8)
-        self.bg_table.setHorizontalHeaderLabels(
-            ["Application", "Process", "PID", "Processes", "RAM (MB)", "CPU %", "Classification", "Safety Status"]
-        )
+        self.bg_table = QTableWidget(0, 5)
+        self.bg_table.setHorizontalHeaderLabels(["Application", "RAM", "CPU", "Processes", "Type"])
         self.bg_table.setAlternatingRowColors(True)
         self.bg_table.verticalHeader().setVisible(False)
-        self.bg_table.verticalHeader().setDefaultSectionSize(34)
+        self.bg_table.verticalHeader().setDefaultSectionSize(36)
         self.bg_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.bg_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.bg_table.setShowGrid(False)
         self.bg_table.doubleClicked.connect(self._inspect_bg_table_row)
-        self.bg_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.bg_tabs.addTab(self.bg_table, "Table View")
+        bhv = self.bg_table.horizontalHeader()
+        bhv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for c in (1, 2, 3, 4):
+            bhv.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.bg_tabs.addTab(self.bg_table, "Table")
 
         layout.addWidget(self.bg_tabs, 1)
         return page
@@ -818,31 +876,35 @@ class RamReviveMainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         controls = QHBoxLayout()
         self.proc_search = QLineEdit()
-        self.proc_search.setPlaceholderText("Search process name, PID, publisher, classification, or path...")
+        self.proc_search.setPlaceholderText("Search processes...")
         self.proc_search.textChanged.connect(self._filter_process_table)
 
         self.proc_class_filter = QComboBox()
-        self.proc_class_filter.addItems(["All Classifications", *CLASSIFICATIONS])
+        self.proc_class_filter.addItems(["All Types", *CLASSIFICATIONS])
         self.proc_class_filter.currentIndexChanged.connect(self._filter_process_table)
 
         self.proc_sort_combo = QComboBox()
-        self.proc_sort_combo.addItems(
-            ["Sort: Working Set (RAM)", "Sort: Private Memory", "Sort: CPU %", "Sort: Name"]
-        )
+        self.proc_sort_combo.addItems(["RAM", "Private RAM", "CPU", "Name"])
         self.proc_sort_combo.currentIndexChanged.connect(self._filter_process_table)
 
-        refresh_btn = QPushButton("Refresh")
+        refresh_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"])
+        self._themed_buttons.append((refresh_btn, "refresh", "text_primary"))
         refresh_btn.clicked.connect(self._refresh_processes_async)
 
-        inspect_btn = QPushButton("View Details")
-        inspect_btn.setObjectName("PrimaryButton")
+        inspect_btn = create_icon_button(
+            "info", "Process details", color=p_init["accent"], object_name="IconPrimaryBtn"
+        )
+        self._themed_buttons.append((inspect_btn, "info", "accent"))
         inspect_btn.clicked.connect(self._inspect_selected_process)
 
-        term_btn = QPushButton("Close Selected")
-        term_btn.setObjectName("WarningButton")
+        term_btn = create_icon_button(
+            "close", "Close selected", color=p_init["warning"], object_name="IconWarnBtn"
+        )
+        self._themed_buttons.append((term_btn, "close", "warning"))
         term_btn.clicked.connect(self._terminate_selected_processes)
 
         controls.addWidget(self.proc_search, 1)
@@ -853,40 +915,24 @@ class RamReviveMainWindow(QMainWindow):
         controls.addWidget(term_btn)
         layout.addLayout(controls)
 
-        self.proc_diag_label = QLabel("Loading processes...")
+        self.proc_diag_label = QLabel("Loading...")
         self.proc_diag_label.setObjectName("MutedText")
         layout.addWidget(self.proc_diag_label)
 
-        self.proc_table = QTableWidget(0, 12)
-        self.proc_table.setHorizontalHeaderLabels(
-            [
-                "Process Name",
-                "PID",
-                "PPID",
-                "CPU %",
-                "Working Set (MB)",
-                "Private (MB)",
-                "Threads",
-                "Publisher",
-                "Status",
-                "Classification",
-                "Safety Status",
-                "Executable Path",
-            ]
-        )
+        self.proc_table = QTableWidget(0, 6)
+        self.proc_table.setHorizontalHeaderLabels(["Process", "PID", "RAM", "CPU", "Type", "Safety"])
         self.proc_table.setAlternatingRowColors(True)
         self.proc_table.verticalHeader().setVisible(False)
-        self.proc_table.verticalHeader().setDefaultSectionSize(34)
+        self.proc_table.verticalHeader().setDefaultSectionSize(36)
         self.proc_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.proc_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.proc_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.proc_table.setShowGrid(False)
         self.proc_table.doubleClicked.connect(self._inspect_selected_process)
         hv = self.proc_table.horizontalHeader()
-        for col in (0, 1, 2, 3, 4, 5, 6, 8, 9, 10):
+        hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4, 5):
             hv.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        hv.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
-        self.proc_table.setColumnWidth(7, 130)
-        hv.setSectionResizeMode(11, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.proc_table, 1)
         return page
 
@@ -900,47 +946,52 @@ class RamReviveMainWindow(QMainWindow):
         layout.setSpacing(12)
 
         hdr = QHBoxLayout()
-        self.analysis_status_lbl = QLabel("Click Analyse Memory to inspect live memory pressure and multi-sample trends.")
+        self.analysis_status_lbl = QLabel("Run an analysis to inspect memory pressure and trends.")
         self.analysis_status_lbl.setObjectName("SectionTitle")
-        run_btn = QPushButton("Run Analysis Now")
+        run_btn = QPushButton(" Analyse")
         run_btn.setObjectName("PrimaryButton")
+        run_btn.setIcon(make_vector_icon("analyse", "#FFFFFF", 15))
         run_btn.clicked.connect(self.run_analysis_action)
         hdr.addWidget(self.analysis_status_lbl, 1)
         hdr.addWidget(run_btn)
         layout.addLayout(hdr)
 
-        findings_lbl = QLabel("DIAGNOSTIC FINDINGS & EVIDENCE-RANKED RECOMMENDATIONS")
+        findings_lbl = QLabel("FINDINGS")
         findings_lbl.setObjectName("CardTitle")
         layout.addWidget(findings_lbl)
 
-        self.findings_table = QTableWidget(0, 6)
+        self.findings_table = QTableWidget(0, 5)
         self.findings_table.setHorizontalHeaderLabels(
-            ["Severity", "Finding & Explanation", "Affected Process", "Supporting Evidence", "Suggested Action", "Confidence"]
+            ["Severity", "Issue", "App", "Details", "Recommendation"]
         )
         self.findings_table.setAlternatingRowColors(True)
         self.findings_table.verticalHeader().setVisible(False)
         self.findings_table.setWordWrap(True)
+        self.findings_table.setShowGrid(False)
         hv = self.findings_table.horizontalHeader()
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        hv.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.findings_table, 1)
 
-        cand_lbl = QLabel("INVESTIGATION PRIORITY RANKING (Score = 0.4M + 0.3G + 0.2P + 0.1B)")
+        cand_lbl = QLabel("HIGH IMPACT PROCESSES")
         cand_lbl.setObjectName("CardTitle")
         layout.addWidget(cand_lbl)
 
-        self.scored_table = QTableWidget(0, 7)
-        self.scored_table.setHorizontalHeaderLabels(
-            ["Score", "Process", "PID", "Working Set", "Private/USS", "Observed Growth", "Classification"]
-        )
+        self.scored_table = QTableWidget(0, 5)
+        self.scored_table.setHorizontalHeaderLabels(["Score", "Process", "RAM", "Growth", "Type"])
         self.scored_table.setAlternatingRowColors(True)
         self.scored_table.verticalHeader().setVisible(False)
-        self.scored_table.verticalHeader().setDefaultSectionSize(34)
-        self.scored_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.scored_table.verticalHeader().setDefaultSectionSize(36)
+        self.scored_table.setShowGrid(False)
+        shv = self.scored_table.horizontalHeader()
+        shv.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        shv.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        shv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        shv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        shv.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.scored_table, 1)
         return page
 
@@ -952,18 +1003,19 @@ class RamReviveMainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         filter_row = QHBoxLayout()
         self.startup_search = QLineEdit()
-        self.startup_search.setPlaceholderText("Search startup entries by name, publisher, or path...")
+        self.startup_search.setPlaceholderText("Search startup apps...")
         self.startup_search.textChanged.connect(self._render_startup_table)
 
         self.startup_filter = QComboBox()
-        self.startup_filter.addItems(["All Entries", "Enabled Only", "Disabled Only"])
+        self.startup_filter.addItems(["All", "Enabled", "Disabled"])
         self.startup_filter.currentIndexChanged.connect(self._render_startup_table)
 
         self.startup_sort = QComboBox()
-        self.startup_sort.addItems(["Sort: Name", "Sort: Status", "Sort: Publisher", "Sort: Location"])
+        self.startup_sort.addItems(["Name", "Status", "Publisher", "Source"])
         self.startup_sort.currentIndexChanged.connect(self._render_startup_table)
 
         filter_row.addWidget(self.startup_search, 1)
@@ -972,27 +1024,35 @@ class RamReviveMainWindow(QMainWindow):
         layout.addLayout(filter_row)
 
         top_row = QHBoxLayout()
-        self.startup_summary_lbl = QLabel("Enumerating Windows startup entries...")
+        self.startup_summary_lbl = QLabel("Loading...")
         self.startup_summary_lbl.setObjectName("SectionTitle")
 
-        analyse_btn = QPushButton("Analyse Impact")
+        analyse_btn = create_icon_button("analyse", "Analyse startup impact", color=p_init["text_primary"])
+        self._themed_buttons.append((analyse_btn, "analyse", "text_primary"))
         analyse_btn.clicked.connect(self._analyse_startup_impact)
 
-        open_loc_btn = QPushButton("Open File Location")
+        open_loc_btn = create_icon_button("folder", "Open file location", color=p_init["text_primary"])
+        self._themed_buttons.append((open_loc_btn, "folder", "text_primary"))
         open_loc_btn.clicked.connect(self._open_selected_startup_location)
 
-        win_startup_btn = QPushButton("Open Startup Settings")
+        win_startup_btn = create_icon_button("external", "Windows startup settings", color=p_init["text_primary"])
+        self._themed_buttons.append((win_startup_btn, "external", "text_primary"))
         win_startup_btn.clicked.connect(lambda: self._launch_win_tool("startup_apps"))
 
-        disable_btn = QPushButton("Disable Entry")
-        disable_btn.setObjectName("WarningButton")
+        disable_btn = create_icon_button(
+            "disable", "Disable selected", color=p_init["warning"], object_name="IconWarnBtn"
+        )
+        self._themed_buttons.append((disable_btn, "disable", "warning"))
         disable_btn.clicked.connect(self._disable_selected_startup)
 
-        enable_btn = QPushButton("Enable Entry")
+        enable_btn = create_icon_button(
+            "enable", "Enable selected", color=p_init["accent"], object_name="IconPrimaryBtn"
+        )
+        self._themed_buttons.append((enable_btn, "enable", "accent"))
         enable_btn.clicked.connect(self._enable_selected_startup)
 
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setObjectName("PrimaryButton")
+        refresh_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"])
+        self._themed_buttons.append((refresh_btn, "refresh", "text_primary"))
         refresh_btn.clicked.connect(self._refresh_startup_async)
 
         top_row.addWidget(self.startup_summary_lbl, 1)
@@ -1004,22 +1064,19 @@ class RamReviveMainWindow(QMainWindow):
         top_row.addWidget(refresh_btn)
         layout.addLayout(top_row)
 
-        self.startup_table = QTableWidget(0, 6)
-        self.startup_table.setHorizontalHeaderLabels(
-            ["Application", "Publisher", "Status", "Startup Location", "Executable Path", "Startup Command"]
-        )
+        self.startup_table = QTableWidget(0, 4)
+        self.startup_table.setHorizontalHeaderLabels(["Application", "Publisher", "Status", "Source"])
         self.startup_table.setAlternatingRowColors(True)
         self.startup_table.verticalHeader().setVisible(False)
-        self.startup_table.verticalHeader().setDefaultSectionSize(34)
+        self.startup_table.verticalHeader().setDefaultSectionSize(36)
         self.startup_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.startup_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.startup_table.setShowGrid(False)
         st_hv = self.startup_table.horizontalHeader()
-        st_hv.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        st_hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         st_hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         st_hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         st_hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        st_hv.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        st_hv.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.startup_table, 1)
         return page
 
@@ -1031,32 +1088,19 @@ class RamReviveMainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         top_cards = QGridLayout()
         top_cards.setSpacing(10)
-        self.vm_commit_card = MetricCard("Commit Charge / Limit", "-- / -- GB", "Commit percentage")
-        self.vm_peak_card = MetricCard("Commit Peak", "-- GB", "Kernel memory pools")
-        self.vm_pf_card = MetricCard("Pagefile Allocated", "-- MB", "Current & peak usage")
-        self.vm_pf_mode_card = MetricCard("Pagefile Mode", "--", "Memory pressure level")
+        self.vm_commit_card = MetricCard("Commit", "-- / -- GB", "Allocated")
+        self.vm_peak_card = MetricCard("Peak", "-- GB", "Kernel memory")
+        self.vm_pf_card = MetricCard("Pagefile", "-- MB", "In use")
+        self.vm_pf_mode_card = MetricCard("Mode", "--", "Pressure")
         top_cards.addWidget(self.vm_commit_card, 0, 0)
         top_cards.addWidget(self.vm_peak_card, 0, 1)
         top_cards.addWidget(self.vm_pf_card, 0, 2)
         top_cards.addWidget(self.vm_pf_mode_card, 0, 3)
         layout.addLayout(top_cards)
-
-        info_banner = QFrame()
-        info_banner.setObjectName("AlertBanner")
-        info_banner.setProperty("severity", "info")
-        ib_l = QVBoxLayout(info_banner)
-        ib_l.setContentsMargins(14, 10, 14, 10)
-        ib_txt = QLabel(
-            "Physical RAM vs. Virtual Memory: Physical RAM holds active resident pages, while Windows Virtual Memory "
-            "provides each process with private virtual address space backed by RAM and the disk pagefile. "
-            "RamRevive never silently modifies or disables the pagefile."
-        )
-        ib_txt.setWordWrap(True)
-        ib_l.addWidget(ib_txt)
-        layout.addWidget(info_banner)
 
         self.vm_empty_lbl = QLabel("")
         self.vm_empty_lbl.setObjectName("MutedText")
@@ -1066,45 +1110,51 @@ class RamReviveMainWindow(QMainWindow):
 
         self.vm_table = QTableWidget(0, 6)
         self.vm_table.setHorizontalHeaderLabels(
-            ["Pagefile Location", "Allocated (MB)", "Current Usage (MB)", "Peak Usage (MB)", "Usage %", "Configured Min/Max (MB)"]
+            ["Location", "Allocated", "In Use", "Peak", "Usage", "Configured"]
         )
         self.vm_table.setAlternatingRowColors(True)
         self.vm_table.verticalHeader().setVisible(False)
-        self.vm_table.verticalHeader().setDefaultSectionSize(34)
+        self.vm_table.verticalHeader().setDefaultSectionSize(36)
+        self.vm_table.setShowGrid(False)
         self.vm_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.vm_table, 1)
 
         tools_card = QFrame()
         tools_card.setObjectName("Card")
-        tc_layout = QVBoxLayout(tools_card)
-        tc_layout.setContentsMargins(14, 12, 14, 12)
-        tc_title = QLabel("WINDOWS VIRTUAL MEMORY & DIAGNOSTIC TOOLS")
-        tc_title.setObjectName("CardTitle")
-        tc_layout.addWidget(tc_title)
+        tc_layout = QHBoxLayout(tools_card)
+        tc_layout.setContentsMargins(14, 10, 14, 10)
+        tc_layout.setSpacing(8)
 
-        btn_row = QHBoxLayout()
-        vm_refresh_btn = QPushButton("Refresh Virtual Memory")
+        vm_refresh_btn = create_icon_button("refresh", "Refresh virtual memory", color=p_init["text_primary"])
+        self._themed_buttons.append((vm_refresh_btn, "refresh", "text_primary"))
         vm_refresh_btn.clicked.connect(self._refresh_virtual_memory_async)
 
-        vm_sys_btn = QPushButton("Open Windows Virtual Memory Settings")
+        vm_sys_btn = QPushButton(" Windows Settings")
         vm_sys_btn.setObjectName("PrimaryButton")
+        vm_sys_btn.setIcon(make_vector_icon("settings", "#FFFFFF", 14))
         vm_sys_btn.clicked.connect(lambda: self._launch_win_tool("virtual_memory"))
 
-        tm_btn = QPushButton("Task Manager")
+        tm_btn = QPushButton(" Task Manager")
+        tm_btn.setIcon(make_vector_icon("external", p_init["text_primary"], 14))
+        self._themed_buttons.append((tm_btn, "external", "text_primary"))
         tm_btn.clicked.connect(lambda: self._launch_win_tool("taskmgr"))
 
-        rm_btn = QPushButton("Resource Monitor")
+        rm_btn = QPushButton(" Resource Monitor")
+        rm_btn.setIcon(make_vector_icon("analysis", p_init["text_primary"], 14))
+        self._themed_buttons.append((rm_btn, "analysis", "text_primary"))
         rm_btn.clicked.connect(lambda: self._launch_win_tool("resmon"))
 
-        dism_btn = QPushButton("DISM /CheckHealth (Admin)")
+        dism_btn = QPushButton(" Health Check")
+        dism_btn.setIcon(make_vector_icon("shield", p_init["text_primary"], 14))
+        self._themed_buttons.append((dism_btn, "shield", "text_primary"))
         dism_btn.clicked.connect(self._run_dism_check_action)
 
-        btn_row.addWidget(vm_refresh_btn)
-        btn_row.addWidget(vm_sys_btn)
-        btn_row.addWidget(tm_btn)
-        btn_row.addWidget(rm_btn)
-        btn_row.addWidget(dism_btn)
-        tc_layout.addLayout(btn_row)
+        tc_layout.addWidget(vm_refresh_btn)
+        tc_layout.addWidget(vm_sys_btn)
+        tc_layout.addWidget(tm_btn)
+        tc_layout.addWidget(rm_btn)
+        tc_layout.addWidget(dism_btn)
+        tc_layout.addStretch(1)
         layout.addWidget(tools_card)
         return page
 
@@ -1116,6 +1166,7 @@ class RamReviveMainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
+        p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         top_bar = QHBoxLayout()
         self.hist_range_combo = QComboBox()
@@ -1123,18 +1174,26 @@ class RamReviveMainWindow(QMainWindow):
         self.hist_range_combo.setCurrentIndex(2)
         self.hist_range_combo.currentIndexChanged.connect(self._refresh_history_views)
 
-        refresh_btn = QPushButton("Refresh")
+        refresh_btn = create_icon_button("refresh", "Refresh", color=p_init["text_primary"])
+        self._themed_buttons.append((refresh_btn, "refresh", "text_primary"))
         refresh_btn.clicked.connect(self._refresh_history_views)
 
-        export_mem_btn = QPushButton("Export Memory CSV")
+        export_mem_btn = QPushButton(" Memory CSV")
         export_mem_btn.setObjectName("PrimaryButton")
+        export_mem_btn.setIcon(make_vector_icon("export", "#FFFFFF", 14))
+        export_mem_btn.setToolTip("Export memory telemetry CSV")
         export_mem_btn.clicked.connect(lambda: self._export_csv("memory_history"))
 
-        export_opt_btn = QPushButton("Export Optimization CSV")
+        export_opt_btn = QPushButton(" Logs CSV")
+        export_opt_btn.setIcon(make_vector_icon("export", p_init["text_primary"], 14))
+        self._themed_buttons.append((export_opt_btn, "export", "text_primary"))
+        export_opt_btn.setToolTip("Export optimization logs CSV")
         export_opt_btn.clicked.connect(lambda: self._export_csv("optimization_history"))
 
-        clear_hist_btn = QPushButton("Clear History")
-        clear_hist_btn.setObjectName("DangerButton")
+        clear_hist_btn = create_icon_button(
+            "trash", "Clear history", color=p_init["critical"], object_name="IconDangerBtn"
+        )
+        self._themed_buttons.append((clear_hist_btn, "trash", "critical"))
         clear_hist_btn.clicked.connect(self._confirm_clear_history)
 
         top_bar.addWidget(self.hist_range_combo)
@@ -1145,62 +1204,64 @@ class RamReviveMainWindow(QMainWindow):
         top_bar.addWidget(clear_hist_btn)
         layout.addLayout(top_bar)
 
-        self.hist_empty_lbl = QLabel("No telemetry samples recorded yet. Keep monitoring active to record history.")
+        self.hist_empty_lbl = QLabel("No history recorded yet.")
         self.hist_empty_lbl.setObjectName("MutedText")
         self.hist_empty_lbl.setVisible(False)
         layout.addWidget(self.hist_empty_lbl)
 
         self.hist_plot = pg.PlotWidget()
-        self.hist_plot.setMinimumHeight(190)
+        self.hist_plot.setMinimumHeight(185)
         self.hist_plot.setYRange(0, 100, padding=0.05)
-        self.hist_plot.showGrid(x=True, y=True, alpha=0.25)
-        self.hist_plot.setLabel("left", "Percent (%)")
-        self.hist_plot.setLabel("bottom", "Recorded Samples")
+        self.hist_plot.showGrid(x=True, y=True, alpha=0.20)
+        self.hist_plot.setLabel("left", "%")
         self.hist_ram_curve = self.hist_plot.plot(pen=pg.mkPen("#00A8FF", width=2.2))
-        self.hist_cpu_curve = self.hist_plot.plot(pen=pg.mkPen("#00E676", width=1.8))
+        self.hist_cpu_curve = self.hist_plot.plot(pen=pg.mkPen("#10B981", width=1.8))
         layout.addWidget(self.hist_plot)
 
         tabs = QTabWidget()
-        self.opt_log_table = QTableWidget(0, 7)
+        self.opt_log_table = QTableWidget(0, 6)
         self.opt_log_table.setHorizontalHeaderLabels(
-            ["Timestamp", "Operation", "Process / App", "Success", "Before (MB)", "After (MB)", "Details"]
+            ["Time", "Action", "App", "Status", "Before (MB)", "After (MB)"]
         )
         self.opt_log_table.verticalHeader().setVisible(False)
+        self.opt_log_table.setShowGrid(False)
         self.opt_log_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
         self.analysis_hist_table = QTableWidget(0, 5)
         self.analysis_hist_table.setHorizontalHeaderLabels(
-            ["Timestamp", "Health Status", "Findings", "Top Consumer", "Summary"]
+            ["Time", "Status", "Findings", "Top App", "Summary"]
         )
         self.analysis_hist_table.verticalHeader().setVisible(False)
+        self.analysis_hist_table.setShowGrid(False)
         self.analysis_hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
-        self.startup_log_table = QTableWidget(0, 6)
-        self.startup_log_table.setHorizontalHeaderLabels(
-            ["Timestamp", "Entry Name", "Scope", "Action", "Success", "Details"]
-        )
+        self.startup_log_table = QTableWidget(0, 5)
+        self.startup_log_table.setHorizontalHeaderLabels(["Time", "App", "Source", "Action", "Status"])
         self.startup_log_table.verticalHeader().setVisible(False)
+        self.startup_log_table.setShowGrid(False)
         self.startup_log_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
         self.daily_summary_table = QTableWidget(0, 6)
         self.daily_summary_table.setHorizontalHeaderLabels(
-            ["Date", "Samples", "Avg RAM %", "Peak RAM %", "Avg Available (GB)", "Avg CPU %"]
+            ["Date", "Samples", "Avg RAM %", "Peak RAM %", "Avg Free (GB)", "Avg CPU %"]
         )
         self.daily_summary_table.verticalHeader().setVisible(False)
+        self.daily_summary_table.setShowGrid(False)
         self.daily_summary_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
         self.mem_samples_table = QTableWidget(0, 7)
         self.mem_samples_table.setHorizontalHeaderLabels(
-            ["Timestamp", "RAM Used (GB)", "Available (GB)", "RAM %", "Commit (GB)", "PageFile (GB)", "CPU %"]
+            ["Time", "Used (GB)", "Free (GB)", "RAM %", "Commit (GB)", "Pagefile (GB)", "CPU %"]
         )
         self.mem_samples_table.verticalHeader().setVisible(False)
+        self.mem_samples_table.setShowGrid(False)
         self.mem_samples_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
-        tabs.addTab(self.opt_log_table, "Optimizer / Process Logs")
-        tabs.addTab(self.analysis_hist_table, "Analysis History")
-        tabs.addTab(self.startup_log_table, "Startup Changes")
-        tabs.addTab(self.daily_summary_table, "Daily Summaries")
-        tabs.addTab(self.mem_samples_table, "RAM / CPU Samples")
+        tabs.addTab(self.opt_log_table, "Optimizations")
+        tabs.addTab(self.analysis_hist_table, "Analysis")
+        tabs.addTab(self.startup_log_table, "Startup")
+        tabs.addTab(self.daily_summary_table, "Daily")
+        tabs.addTab(self.mem_samples_table, "Samples")
         layout.addWidget(tabs, 1)
         return page
 
@@ -1214,6 +1275,7 @@ class RamReviveMainWindow(QMainWindow):
         layout.setSpacing(12)
 
         cfg = self.config_manager.config
+        p_init = get_palette(cfg.get("theme", "dark"))
 
         # 1. Appearance Section
         app_card = QFrame()
@@ -1242,9 +1304,9 @@ class RamReviveMainWindow(QMainWindow):
         self.set_scale_spin.setValue(int(cfg.get("ui_scale", 100)))
         self.set_scale_spin.setSuffix(" %")
 
-        app_form.addRow("Theme Mode:", self.set_theme_combo)
-        app_form.addRow("Accent Color:", self.set_accent_combo)
-        app_form.addRow("UI Font Scaling:", self.set_scale_spin)
+        app_form.addRow("Theme:", self.set_theme_combo)
+        app_form.addRow("Accent:", self.set_accent_combo)
+        app_form.addRow("UI Scale:", self.set_scale_spin)
         layout.addWidget(app_card)
 
         # 2. Monitoring Section
@@ -1272,21 +1334,21 @@ class RamReviveMainWindow(QMainWindow):
         self.set_crit_spin.setValue(int(cfg.get("memory_critical_threshold", 90)))
         self.set_crit_spin.setSuffix(" %")
 
-        self.set_auto_mon_chk = QCheckBox("Auto-start monitoring when RamRevive launches")
+        self.set_auto_mon_chk = QCheckBox("Start monitoring on launch")
         self.set_auto_mon_chk.setChecked(bool(cfg.get("auto_monitoring", True)))
 
-        self.set_notif_chk = QCheckBox("Enable system tray alerts for sustained memory pressure")
+        self.set_notif_chk = QCheckBox("Enable high memory alerts")
         self.set_notif_chk.setChecked(bool(cfg.get("enable_notifications", True)))
 
-        self.set_tray_chk = QCheckBox("Minimize to system tray when closing window")
+        self.set_tray_chk = QCheckBox("Minimize to tray on close")
         self.set_tray_chk.setChecked(bool(cfg.get("minimize_to_tray", False)))
 
-        self.set_startup_chk = QCheckBox("Launch RamRevive automatically on Windows sign-in")
+        self.set_startup_chk = QCheckBox("Launch on Windows sign-in")
         self.set_startup_chk.setChecked(bool(cfg.get("launch_on_startup", False)))
 
-        mon_form.addRow("Sampling Interval:", self.set_interval_spin)
-        mon_form.addRow("Warning Threshold:", self.set_warn_spin)
-        mon_form.addRow("Critical Threshold:", self.set_crit_spin)
+        mon_form.addRow("Refresh:", self.set_interval_spin)
+        mon_form.addRow("Warning:", self.set_warn_spin)
+        mon_form.addRow("Critical:", self.set_crit_spin)
         mon_form.addRow("", self.set_auto_mon_chk)
         mon_form.addRow("", self.set_notif_chk)
         mon_form.addRow("", self.set_tray_chk)
@@ -1299,20 +1361,20 @@ class RamReviveMainWindow(QMainWindow):
         opt_layout = QVBoxLayout(opt_card)
         opt_layout.setContentsMargins(18, 14, 18, 14)
         opt_layout.setSpacing(8)
-        opt_hdr = QLabel("OPTIMIZATION & SAFETY")
+        opt_hdr = QLabel("SAFETY")
         opt_hdr.setObjectName("CardTitle")
         opt_layout.addWidget(opt_hdr)
 
-        self.set_confirm_chk = QCheckBox("Always require explicit confirmation before trimming or closing processes")
+        self.set_confirm_chk = QCheckBox("Confirm before cleaning or closing apps")
         self.set_confirm_chk.setChecked(bool(cfg.get("confirm_before_cleanup", True)))
         opt_layout.addWidget(self.set_confirm_chk)
 
-        prot_lbl = QLabel("Protected Applications (one executable name per line):")
+        prot_lbl = QLabel("Protected apps (one per line):")
         prot_lbl.setObjectName("MutedText")
         opt_layout.addWidget(prot_lbl)
 
         self.set_protected_edit = QPlainTextEdit()
-        self.set_protected_edit.setFixedHeight(110)
+        self.set_protected_edit.setFixedHeight(104)
         self.set_protected_edit.setPlainText("\n".join(cfg.get("protected_processes", [])))
         opt_layout.addWidget(self.set_protected_edit)
         layout.addWidget(opt_card)
@@ -1323,11 +1385,11 @@ class RamReviveMainWindow(QMainWindow):
         hist_form = QFormLayout(hist_card)
         hist_form.setContentsMargins(18, 14, 18, 14)
         hist_form.setSpacing(10)
-        hist_hdr = QLabel("HISTORY & TELEMETRY RETENTION")
+        hist_hdr = QLabel("HISTORY")
         hist_hdr.setObjectName("CardTitle")
         hist_form.addRow(hist_hdr)
 
-        self.set_history_chk = QCheckBox("Persist periodic memory, process, and optimization history to SQLite")
+        self.set_history_chk = QCheckBox("Save performance history")
         self.set_history_chk.setChecked(bool(cfg.get("enable_history", True)))
 
         self.set_retention_spin = QSpinBox()
@@ -1336,42 +1398,51 @@ class RamReviveMainWindow(QMainWindow):
         self.set_retention_spin.setSuffix(" days")
 
         hist_btn_row = QHBoxLayout()
-        export_btn = QPushButton("Export History CSV")
+        export_btn = create_icon_button("export", "Export history CSV", color=p_init["text_primary"])
+        self._themed_buttons.append((export_btn, "export", "text_primary"))
         export_btn.clicked.connect(lambda: self._export_csv("memory_history"))
-        clear_btn = QPushButton("Clear History")
-        clear_btn.setObjectName("DangerButton")
+
+        clear_btn = create_icon_button(
+            "trash", "Delete all history", color=p_init["critical"], object_name="IconDangerBtn"
+        )
+        self._themed_buttons.append((clear_btn, "trash", "critical"))
         clear_btn.clicked.connect(self._confirm_clear_history)
+
         hist_btn_row.addWidget(export_btn)
         hist_btn_row.addWidget(clear_btn)
         hist_btn_row.addStretch(1)
 
         hist_form.addRow("", self.set_history_chk)
-        hist_form.addRow("Retention Duration:", self.set_retention_spin)
-        hist_form.addRow("History Data:", hist_btn_row)
+        hist_form.addRow("Keep for:", self.set_retention_spin)
+        hist_form.addRow("Manage:", hist_btn_row)
         layout.addWidget(hist_card)
 
-        # 5. Application & Actions Section
+        # 5. Actions Bar
         about_card = QFrame()
         about_card.setObjectName("Card")
         about_layout = QHBoxLayout(about_card)
-        about_layout.setContentsMargins(18, 14, 18, 14)
-        about_layout.setSpacing(10)
+        about_layout.setContentsMargins(18, 12, 18, 12)
+        about_layout.setSpacing(8)
 
         ver = cfg.get("app_version", "1.2.0")
-        about_lbl = QLabel(f"RamRevive v{ver}  —  Smarter Memory. Faster Performance.")
+        about_lbl = QLabel(f"RamRevive v{ver}")
         about_lbl.setObjectName("MutedText")
 
-        about_btn = QPushButton("About")
+        about_btn = create_icon_button("info", "About RamRevive", color=p_init["text_secondary"])
+        self._themed_buttons.append((about_btn, "info", "text_secondary"))
         about_btn.clicked.connect(self._show_about_dialog)
 
-        open_logs_btn = QPushButton("Open Log Folder")
+        open_logs_btn = create_icon_button("folder", "Open logs folder", color=p_init["text_secondary"])
+        self._themed_buttons.append((open_logs_btn, "folder", "text_secondary"))
         open_logs_btn.clicked.connect(self._open_log_folder)
 
-        reset_btn = QPushButton("Reset Preferences")
+        reset_btn = create_icon_button("reset", "Reset defaults", color=p_init["text_secondary"])
+        self._themed_buttons.append((reset_btn, "reset", "text_secondary"))
         reset_btn.clicked.connect(self._reset_preferences)
 
-        save_btn = QPushButton("Save Settings")
+        save_btn = QPushButton(" Save")
         save_btn.setObjectName("PrimaryButton")
+        save_btn.setIcon(make_vector_icon("save", "#FFFFFF", 15))
         save_btn.clicked.connect(self._save_settings)
 
         about_layout.addWidget(about_lbl, 1)
@@ -1455,7 +1526,16 @@ class RamReviveMainWindow(QMainWindow):
         for ax in ("left", "bottom"):
             self.hist_plot.getAxis(ax).setPen(axis_pen)
             self.hist_plot.getAxis(ax).setTextPen(axis_pen)
-        self.theme_quick_btn.setText(f"Theme: {str(theme).capitalize()}")
+
+        for btn, icon_name, role in self._themed_buttons:
+            px = int(btn.property("icon_px") or 16)
+            btn.setIcon(make_vector_icon(icon_name, p.get(role, p["text_primary"]), px))
+        for btn, icon_name in zip(self.nav_buttons, self._nav_icon_names):
+            btn.setIcon(make_vector_icon(icon_name, p["text_secondary"], 18))
+        self.theme_quick_btn.setToolTip(f"Theme: {str(theme).capitalize()} (click to switch)")
+        if self._latest_processes:
+            self._render_applications_list()
+            self._render_background_views()
 
     def _cycle_theme_quick(self) -> None:
         order = ["dark", "light", "system"]
@@ -1502,7 +1582,7 @@ class RamReviveMainWindow(QMainWindow):
         self.monitor_worker.start()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
-        self.monitor_pill.setText("Monitoring: Active")
+        self.monitor_pill.setText("Live")
         self.monitor_pill.setProperty("active", "true")
         self.monitor_pill.style().unpolish(self.monitor_pill)
         self.monitor_pill.style().polish(self.monitor_pill)
@@ -1514,7 +1594,7 @@ class RamReviveMainWindow(QMainWindow):
             self.monitor_worker = None
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
-        self.monitor_pill.setText("Monitoring: Stopped")
+        self.monitor_pill.setText("Paused")
         self.monitor_pill.setProperty("active", "false")
         self.monitor_pill.style().unpolish(self.monitor_pill)
         self.monitor_pill.style().polish(self.monitor_pill)
@@ -1561,60 +1641,69 @@ class RamReviveMainWindow(QMainWindow):
         commit_used_gb = stats["commit_used"] / gb
         commit_limit_gb = stats["commit_limit"] / gb
 
-        self.card_total.set_value(f"{total_gb:.1f} GB", "Installed hardware capacity")
+        self.card_total.set_value(f"{total_gb:.1f} GB", "Installed")
         self.card_used.set_value(
-            f"{used_gb:.2f} GB", f"{stats['percent']:.1f}% utilization", stats["percent"]
+            f"{used_gb:.2f} GB", f"{stats['percent']:.1f}% used", stats["percent"]
         )
-        self.card_avail.set_value(f"{avail_gb:.2f} GB", "Free + reclaimable standby")
-        self.card_cpu.set_value(f"{stats['cpu']:.1f}%", "Logical CPU utilization", stats["cpu"])
+        self.card_avail.set_value(f"{avail_gb:.2f} GB", "Ready to use")
+        self.card_cpu.set_value(f"{stats['cpu']:.1f}%", "Processor load", stats["cpu"])
         self.card_commit.set_value(
             f"{commit_used_gb:.1f} GB",
-            f"Limit: {commit_limit_gb:.1f} GB ({stats['commit_percent']:.1f}%)",
+            f"{stats['commit_percent']:.0f}% of {commit_limit_gb:.0f} GB",
             stats["commit_percent"],
         )
         if stats.get("swap_available", True):
             self.card_pagefile.set_value(
                 f"{stats['swap_percent']:.1f}%",
-                f"{stats['swap_used'] / gb:.2f} / {stats['swap_total'] / gb:.2f} GB",
+                f"{stats['swap_used'] / gb:.1f} / {stats['swap_total'] / gb:.1f} GB",
                 stats["swap_percent"],
             )
         else:
-            self.card_pagefile.set_value("N/A", "Pagefile counter unavailable", None)
-        self.card_procs.set_value(str(stats["process_count"]), "Active OS processes")
+            self.card_pagefile.set_value("N/A", "Unavailable", None)
+        self.card_procs.set_value(str(stats["process_count"]), "Running")
 
         up_sec = int(stats.get("uptime_seconds", 0))
         days, rem = divmod(up_sec, 86400)
         hours, rem = divmod(rem, 3600)
         mins, _ = divmod(rem, 60)
-        self.card_uptime.set_value(f"{days}d {hours:02d}h", f"{mins:02d}m since last boot")
+        self.card_uptime.set_value(f"{days}d {hours:02d}h", f"{mins:02d}m")
 
         self.util_ring.set_value(stats["percent"])
-        self.cache_summary_label.setText(f"System Cache: {cached_gb:.2f} GB")
+        self.cache_summary_label.setText(f"Cached: {cached_gb:.1f} GB")
         self.live_chart.add_sample(stats["percent"], stats["commit_percent"], stats["cpu"])
 
         cfg = self.config_manager.config
         warn_t = float(cfg.get("memory_warning_threshold", 80))
         crit_t = float(cfg.get("memory_critical_threshold", 90))
+        p_cur = get_palette(cfg.get("theme", "dark"))
 
         if stats["percent"] >= crit_t:
             self.dash_alert_banner.setProperty("severity", "critical")
-            msg = f"Critical RAM utilization ({stats['percent']:.1f}%). Only {avail_gb:.2f} GB physical RAM remains available."
+            msg = f"High memory usage ({stats['percent']:.1f}%) — only {avail_gb:.2f} GB free."
             self.dash_alert_label.setText(msg)
             self.dash_alert_banner.setVisible(True)
-            self.notif_btn.setText("Alerts: 1 (Critical)")
+            self.notif_btn.setObjectName("IconDangerBtn")
+            self.notif_btn.setIcon(make_vector_icon("bell", p_cur["critical"], 16))
+            self.notif_btn.setToolTip(msg)
             self._active_alert_text = msg
-            self._maybe_notify_tray("Critical Memory Pressure", msg)
+            self._maybe_notify_tray("High Memory Usage", msg)
         elif stats["percent"] >= warn_t:
             self.dash_alert_banner.setProperty("severity", "warning")
-            msg = f"Elevated RAM utilization ({stats['percent']:.1f}%). Click Open Memory Analysis for details."
+            msg = f"Elevated memory usage ({stats['percent']:.1f}%)."
             self.dash_alert_label.setText(msg)
             self.dash_alert_banner.setVisible(True)
-            self.notif_btn.setText("Alerts: 1 (Warning)")
+            self.notif_btn.setObjectName("IconWarnBtn")
+            self.notif_btn.setIcon(make_vector_icon("bell", p_cur["warning"], 16))
+            self.notif_btn.setToolTip(msg)
             self._active_alert_text = msg
         else:
             self.dash_alert_banner.setVisible(False)
-            self.notif_btn.setText("Alerts: 0")
-            self._active_alert_text = "No active memory pressure alerts."
+            self.notif_btn.setObjectName("IconBtn")
+            self.notif_btn.setIcon(make_vector_icon("bell", p_cur["text_secondary"], 16))
+            self.notif_btn.setToolTip("No active alerts")
+            self._active_alert_text = "No active memory alerts."
+        self.notif_btn.style().unpolish(self.notif_btn)
+        self.notif_btn.style().polish(self.notif_btn)
         self.dash_alert_banner.style().unpolish(self.dash_alert_banner)
         self.dash_alert_banner.style().polish(self.dash_alert_banner)
 
@@ -1631,18 +1720,17 @@ class RamReviveMainWindow(QMainWindow):
         dimms = info.get("memory_modules", [])
         dimm_text = (
             "\n".join(
-                f"  • {d['slot']}: {d['capacity_gb']} GB @ {d['speed_mhz']} MHz ({d['manufacturer']})"
+                f"• {d['capacity_gb']} GB ({d['speed_mhz']} MHz)"
                 for d in dimms
             )
             if dimms
-            else "  • Hardware DIMM details unavailable"
+            else "• Standard memory layout"
         )
         self.hw_label.setText(
-            f"OS: {info.get('os_name', 'Windows')} (Build {info.get('os_build', 'N/A')})\n"
-            f"Architecture: {info.get('architecture', '')}\n"
+            f"OS: {info.get('os_name', 'Windows')}\n"
             f"CPU: {info.get('cpu_name', '')}\n"
-            f"Cores: {info.get('physical_cores', 0)} Physical / {info.get('logical_cores', 0)} Logical\n"
-            f"Physical Memory Modules:\n{dimm_text}"
+            f"Cores: {info.get('physical_cores', 0)} Cores / {info.get('logical_cores', 0)} Threads\n\n"
+            f"Memory Slots:\n{dimm_text}"
         )
 
     # ------------------------------------------------------------------
@@ -1692,12 +1780,11 @@ class RamReviveMainWindow(QMainWindow):
             if g["classification"] in ("Background User Application", "Startup Application")
         ]
         self.app_counts_label.setText(
-            f"User Apps: {len(user_app_groups)}  |  Background: {len(bg_groups)}"
+            f"Apps: {len(user_app_groups)}  •  Background: {len(bg_groups)}"
         )
 
         self.proc_diag_label.setText(
-            f"Showing {total} accessible processes ({len(self._grouped_apps)} grouped apps)  |  "
-            f"{denied} restricted processes skipped (AccessDenied handled safely)"
+            f"{total} processes  •  {len(self._grouped_apps)} apps"
         )
 
         top5 = self._grouped_apps[:5]
@@ -1705,10 +1792,9 @@ class RamReviveMainWindow(QMainWindow):
         for row, grp in enumerate(top5):
             name_item = QTableWidgetItem(self.icon_cache.get_icon(grp.get("exe")), grp["app_name"])
             self.dash_top_table.setItem(row, 0, name_item)
-            self.dash_top_table.setItem(row, 1, QTableWidgetItem(str(grp["primary_pid"])))
-            self.dash_top_table.setItem(row, 2, QTableWidgetItem(str(grp["process_count"])))
-            self.dash_top_table.setItem(row, 3, QTableWidgetItem(f"{grp['ram_mb']:,.1f} MB"))
-            self.dash_top_table.setItem(row, 4, QTableWidgetItem(grp["classification"]))
+            self.dash_top_table.setItem(row, 1, QTableWidgetItem(str(grp["process_count"])))
+            self.dash_top_table.setItem(row, 2, QTableWidgetItem(f"{grp['ram_mb']:,.0f} MB"))
+            self.dash_top_table.setItem(row, 3, QTableWidgetItem(grp["classification"]))
 
         self._render_applications_list()
         self._render_background_views()
@@ -1753,11 +1839,13 @@ class RamReviveMainWindow(QMainWindow):
         apps = self._get_filtered_user_apps()
         valid_keys = {g["group_key"] for g in apps}
         self._selected_app_keys &= valid_keys
+        cur_theme = self.config_manager.config.get("theme", "dark")
+        p = get_palette(cur_theme)
 
         # 1. Card View
         self._clear_layout_widgets(self.app_cards_layout)
         if not apps:
-            empty = QLabel("No matching running user applications detected.")
+            empty = QLabel("No running apps found.")
             empty.setObjectName("MutedText")
             self.app_cards_layout.insertWidget(0, empty)
         else:
@@ -1767,6 +1855,7 @@ class RamReviveMainWindow(QMainWindow):
                     self.icon_cache,
                     show_details_btn=True,
                     checked=(grp["group_key"] in self._selected_app_keys),
+                    theme=cur_theme,
                 )
                 card.selection_changed.connect(self._on_app_selection_changed)
                 card.analyse_requested.connect(self._analyse_single_app_group)
@@ -1775,39 +1864,47 @@ class RamReviveMainWindow(QMainWindow):
                 card.details_requested.connect(self._inspect_app_group_details)
                 self.app_cards_layout.insertWidget(idx, card)
 
-        # 2. Table View
+        # 2. Table View (5 clean columns + icon-only actions)
         self.app_table.setRowCount(len(apps))
         for row, grp in enumerate(apps):
             item = QTableWidgetItem(self.icon_cache.get_icon(grp.get("exe")), grp["app_name"])
             item.setData(Qt.ItemDataRole.UserRole, grp)
             self.app_table.setItem(row, 0, item)
-            self.app_table.setItem(row, 1, QTableWidgetItem(str(grp["primary_pid"])))
-            self.app_table.setItem(row, 2, QTableWidgetItem(f"{grp['ram_mb']:,.1f}"))
-            self.app_table.setItem(row, 3, QTableWidgetItem(f"{grp['private_mb']:,.1f}"))
-            self.app_table.setItem(row, 4, QTableWidgetItem(f"{grp['cpu']:.1f}%"))
-            self.app_table.setItem(row, 5, QTableWidgetItem(grp.get("status", "running")))
-            self.app_table.setItem(row, 6, QTableWidgetItem(str(grp["process_count"])))
+            self.app_table.setItem(row, 1, QTableWidgetItem(f"{grp['ram_mb']:,.0f} MB"))
+            self.app_table.setItem(row, 2, QTableWidgetItem(f"{grp['cpu']:.1f}%"))
+            self.app_table.setItem(row, 3, QTableWidgetItem(str(grp["process_count"])))
 
             actions_w = QWidget()
             act_l = QHBoxLayout(actions_w)
             act_l.setContentsMargins(4, 2, 4, 2)
-            act_l.setSpacing(4)
-            b_ana = QPushButton("Analyse")
+            act_l.setSpacing(5)
+            b_ana = create_icon_button("analyse", "Analyse memory", color=p["text_primary"], icon_size=15)
             b_ana.clicked.connect(lambda _=False, g=grp: self._analyse_single_app_group(g))
-            b_trim = QPushButton("Clear")
+            b_trim = create_icon_button(
+                "trim",
+                "Free unused memory",
+                color=p["accent"] if grp.get("safe_for_trim") else p["text_muted"],
+                object_name="IconPrimaryBtn" if grp.get("safe_for_trim") else "IconBtn",
+                icon_size=15,
+            )
             b_trim.setEnabled(bool(grp.get("safe_for_trim", False)))
             b_trim.clicked.connect(lambda _=False, g=grp: self._clear_memory_single_app(g))
-            b_cls = QPushButton("Close")
-            b_cls.setObjectName("WarningButton")
+            b_cls = create_icon_button(
+                "close",
+                "Close app",
+                color=p["warning"] if grp.get("safe_for_close") else p["text_muted"],
+                object_name="IconWarnBtn" if grp.get("safe_for_close") else "IconBtn",
+                icon_size=15,
+            )
             b_cls.setEnabled(bool(grp.get("safe_for_close", False)))
             b_cls.clicked.connect(lambda _=False, g=grp: self._close_single_app(g))
-            b_det = QPushButton("Details")
+            b_det = create_icon_button("info", "View details", color=p["text_secondary"], icon_size=15)
             b_det.clicked.connect(lambda _=False, g=grp: self._inspect_app_group_details(g))
             act_l.addWidget(b_ana)
             act_l.addWidget(b_trim)
             act_l.addWidget(b_cls)
             act_l.addWidget(b_det)
-            self.app_table.setCellWidget(row, 7, actions_w)
+            self.app_table.setCellWidget(row, 4, actions_w)
 
         self._update_app_selection_summary(apps)
 
@@ -1822,7 +1919,7 @@ class RamReviveMainWindow(QMainWindow):
         selected = [g for g in apps if g["group_key"] in self._selected_app_keys]
         total_mb = sum(float(g["ram_mb"]) for g in selected)
         self.app_sel_summary.setText(
-            f"Selected: {len(selected)}  |  {total_mb / 1024.0:.2f} GB ({total_mb:,.1f} MB)"
+            f"{len(selected)} selected  •  {total_mb / 1024.0:.2f} GB"
         )
 
     def _bulk_select_apps(self, select: bool) -> None:
@@ -1875,10 +1972,11 @@ class RamReviveMainWindow(QMainWindow):
             return
 
         dlg = BulkCloseConfirmationDialog(
-            "Confirm Close Selected User Applications",
+            "Close Selected Apps",
             selected,
-            "Protected Windows processes, services, security apps, unknown processes, and RamRevive are excluded.",
+            "Protected system apps and services are excluded.",
             self,
+            theme=self.config_manager.config.get("theme", "dark"),
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(selected, bulk=True)
@@ -1899,10 +1997,11 @@ class RamReviveMainWindow(QMainWindow):
             return
 
         dlg = BulkCloseConfirmationDialog(
-            "Close All Eligible User Applications",
+            "Close All User Apps",
             eligible,
-            "Excluded: Protected processes, Windows services, critical system processes, security software, unknown processes, and RamRevive itself.",
+            "System, service, security, and unknown processes are excluded.",
             self,
+            theme=self.config_manager.config.get("theme", "dark"),
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(eligible, bulk=True)
@@ -1979,11 +2078,12 @@ class RamReviveMainWindow(QMainWindow):
         items = self._get_filtered_background_items()
         valid_keys = {g["group_key"] for g in items}
         self._selected_bg_keys &= valid_keys
+        cur_theme = self.config_manager.config.get("theme", "dark")
 
         self._clear_layout_widgets(self.bg_cards_layout)
         card_items = items[:80]
         if not card_items:
-            empty = QLabel("No matching background applications or system processes.")
+            empty = QLabel("No matching background apps.")
             empty.setObjectName("MutedText")
             self.bg_cards_layout.insertWidget(0, empty)
         else:
@@ -1993,6 +2093,7 @@ class RamReviveMainWindow(QMainWindow):
                     self.icon_cache,
                     show_details_btn=True,
                     checked=(grp["group_key"] in self._selected_bg_keys),
+                    theme=cur_theme,
                 )
                 card.selection_changed.connect(self._on_bg_selection_changed)
                 card.analyse_requested.connect(self._analyse_single_app_group)
@@ -2006,13 +2107,10 @@ class RamReviveMainWindow(QMainWindow):
             app_item = QTableWidgetItem(self.icon_cache.get_icon(g.get("exe")), g["app_name"])
             app_item.setData(Qt.ItemDataRole.UserRole, g)
             self.bg_table.setItem(row, 0, app_item)
-            self.bg_table.setItem(row, 1, QTableWidgetItem(g["process_name"]))
-            self.bg_table.setItem(row, 2, QTableWidgetItem(str(g["primary_pid"])))
+            self.bg_table.setItem(row, 1, QTableWidgetItem(f"{g['ram_mb']:,.0f} MB"))
+            self.bg_table.setItem(row, 2, QTableWidgetItem(f"{g['cpu']:.1f}%"))
             self.bg_table.setItem(row, 3, QTableWidgetItem(str(g.get("process_count", 1))))
-            self.bg_table.setItem(row, 4, QTableWidgetItem(f"{g['ram_mb']:,.1f}"))
-            self.bg_table.setItem(row, 5, QTableWidgetItem(f"{g['cpu']:.1f}%"))
-            self.bg_table.setItem(row, 6, QTableWidgetItem(g["classification"]))
-            self.bg_table.setItem(row, 7, QTableWidgetItem(g.get("safety_label", "")))
+            self.bg_table.setItem(row, 4, QTableWidgetItem(g["classification"]))
 
         self._update_bg_selection_summary(items)
 
@@ -2027,7 +2125,7 @@ class RamReviveMainWindow(QMainWindow):
         selected = [g for g in items if g["group_key"] in self._selected_bg_keys]
         total_mb = sum(float(g["ram_mb"]) for g in selected)
         self.bg_sel_summary.setText(
-            f"Selected: {len(selected)}  |  Combined working set: {total_mb / 1024.0:.2f} GB ({total_mb:,.1f} MB)"
+            f"{len(selected)} selected  •  {total_mb / 1024.0:.2f} GB"
         )
 
     def _bulk_select_bg(self, select: bool) -> None:
@@ -2082,10 +2180,11 @@ class RamReviveMainWindow(QMainWindow):
             return
 
         dlg = BulkCloseConfirmationDialog(
-            "Close Selected Background Applications",
+            "Close Selected Background Apps",
             selected,
-            "Critical Windows processes, Windows services, security software, unknown processes, and RamRevive are strictly excluded.",
+            "System, service, security, and unknown processes are excluded.",
             self,
+            theme=self.config_manager.config.get("theme", "dark"),
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(selected, bulk=True)
@@ -2171,6 +2270,7 @@ class RamReviveMainWindow(QMainWindow):
             icon_cache=self.icon_cache,
             subprocesses=app_group.get("subprocesses"),
             parent=self,
+            theme=self.config_manager.config.get("theme", "dark"),
         )
         if dlg.exec() == ProcessDetailsDialog.DialogCode.Accepted and dlg.selected_action:
             self._handle_details_action(app_group, dlg.selected_action)
@@ -2252,14 +2352,13 @@ class RamReviveMainWindow(QMainWindow):
         filtered = [
             p
             for p in self._latest_processes
-            if (cls_filter == "All Classifications" or p.get("classification") == cls_filter)
+            if (cls_filter in ("All Types", "All Classifications") or p.get("classification") == cls_filter)
             and (
                 not query
                 or query in p["name"].lower()
                 or query in p.get("app_name", "").lower()
                 or query in str(p["pid"])
                 or query in p.get("publisher", "").lower()
-                or query in p.get("exe", "").lower()
                 or query in p.get("classification", "").lower()
             )
         ]
@@ -2279,17 +2378,10 @@ class RamReviveMainWindow(QMainWindow):
             name_item.setData(Qt.ItemDataRole.UserRole, p)
             self.proc_table.setItem(row, 0, name_item)
             self.proc_table.setItem(row, 1, QTableWidgetItem(str(p["pid"])))
-            self.proc_table.setItem(row, 2, QTableWidgetItem(str(p.get("ppid", 0))))
+            self.proc_table.setItem(row, 2, QTableWidgetItem(f"{p['ram_mb']:,.1f} MB"))
             self.proc_table.setItem(row, 3, QTableWidgetItem(f"{p['cpu']:.1f}%"))
-            self.proc_table.setItem(row, 4, QTableWidgetItem(f"{p['ram_mb']:.1f}"))
-            self.proc_table.setItem(row, 5, QTableWidgetItem(f"{p['private_mb']:.1f}"))
-            self.proc_table.setItem(row, 6, QTableWidgetItem(str(p.get("threads", 0))))
-            self.proc_table.setItem(row, 7, QTableWidgetItem(p.get("publisher", "Unknown")))
-            self.proc_table.setItem(row, 8, QTableWidgetItem(p["status"]))
-            self.proc_table.setItem(row, 9, QTableWidgetItem(p["classification"]))
-            self.proc_table.setItem(row, 10, QTableWidgetItem(p.get("safety_label", "")))
-            exe_display = p["exe"] or ("Access Denied" if p["access_denied"] else "-")
-            self.proc_table.setItem(row, 11, QTableWidgetItem(exe_display))
+            self.proc_table.setItem(row, 4, QTableWidgetItem(p["classification"]))
+            self.proc_table.setItem(row, 5, QTableWidgetItem("Protected" if p.get("protected") else "Standard"))
 
     def _inspect_selected_process(self) -> None:
         row = self.proc_table.currentRow()
@@ -2315,6 +2407,7 @@ class RamReviveMainWindow(QMainWindow):
             icon_cache=self.icon_cache,
             subprocesses=siblings,
             parent=self,
+            theme=self.config_manager.config.get("theme", "dark"),
         )
         if dlg.exec() == ProcessDetailsDialog.DialogCode.Accepted and dlg.selected_action:
             self._handle_details_action(proc_info, dlg.selected_action)
@@ -2367,7 +2460,13 @@ class RamReviveMainWindow(QMainWindow):
         note = "Protected system, service, and security processes were excluded."
         if skipped_names:
             note += f" Skipped: {', '.join(skipped_names[:5])}."
-        dlg = BulkCloseConfirmationDialog("Close Selected Processes (Graceful)", selected_groups, note, self)
+        dlg = BulkCloseConfirmationDialog(
+            "Close Selected Processes",
+            selected_groups,
+            note,
+            self,
+            theme=self.config_manager.config.get("theme", "dark"),
+        )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(selected_groups, bulk=False)
 
@@ -2417,7 +2516,7 @@ class RamReviveMainWindow(QMainWindow):
 
         enabled_total = sum(1 for e in self._startup_entries if e.get("enabled"))
         self.startup_summary_lbl.setText(
-            f"Startup Applications: {len(filtered)} shown of {len(self._startup_entries)} ({enabled_total} enabled)"
+            f"{len(filtered)} startup apps  •  {enabled_total} enabled"
         )
         self.startup_table.setRowCount(len(filtered))
         for row, entry in enumerate(filtered):
@@ -2430,8 +2529,6 @@ class RamReviveMainWindow(QMainWindow):
             self.startup_table.setItem(row, 1, QTableWidgetItem(str(entry.get("publisher", "Unknown"))))
             self.startup_table.setItem(row, 2, QTableWidgetItem("Enabled" if entry.get("enabled") else "Disabled"))
             self.startup_table.setItem(row, 3, QTableWidgetItem(str(entry.get("source", ""))))
-            self.startup_table.setItem(row, 4, QTableWidgetItem(str(entry.get("exe_path") or "-")))
-            self.startup_table.setItem(row, 5, QTableWidgetItem(str(entry.get("command", ""))))
 
     def _get_selected_startup_entry(self) -> dict[str, Any] | None:
         row = self.startup_table.currentRow()
@@ -2532,7 +2629,7 @@ class RamReviveMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def run_analysis_action(self) -> None:
         self.analyse_btn.setEnabled(False)
-        self.analyse_btn.setText("Analysing...")
+        self.analyse_btn.setText(" Analysing...")
 
         def _work() -> dict[str, Any]:
             stats = get_memory_stats()
@@ -2541,11 +2638,16 @@ class RamReviveMainWindow(QMainWindow):
             analysis = self.analyzer.analyze(stats, proc_res["processes"])
             return {"stats": stats, "proc_res": proc_res, "grouped": grouped, "analysis": analysis}
 
-        self._run_async(_work, self._on_analysis_complete)
+        self._run_async(_work, self._on_analysis_complete, on_error=self._on_analysis_error)
+
+    def _on_analysis_error(self, err: str) -> None:
+        self.analyse_btn.setEnabled(True)
+        self.analyse_btn.setText(" Analyse")
+        QMessageBox.warning(self, "RamRevive Error", err)
 
     def _on_analysis_complete(self, payload: dict[str, Any]) -> None:
         self.analyse_btn.setEnabled(True)
-        self.analyse_btn.setText("Analyse Memory")
+        self.analyse_btn.setText(" Analyse")
         self._on_stats_received(payload["stats"])
         self._update_process_caches(payload["proc_res"], payload["grouped"])
 
@@ -2553,9 +2655,7 @@ class RamReviveMainWindow(QMainWindow):
         findings = analysis["findings"]
         scored = analysis["scored_processes"][:30]
 
-        self.analysis_status_lbl.setText(
-            f"Health Status: {analysis['health_status']}  (correlated over {analysis['sample_depth']} system sample(s))"
-        )
+        self.analysis_status_lbl.setText(f"Status: {analysis['health_status']}")
 
         if self.config_manager.config.get("enable_history", True):
             top_proc = scored[0]["name"] if scored else "None"
@@ -2583,58 +2683,68 @@ class RamReviveMainWindow(QMainWindow):
             self.findings_table.setItem(row, 2, QTableWidgetItem(f.affected_process))
             self.findings_table.setItem(row, 3, QTableWidgetItem(f.measured_evidence))
             self.findings_table.setItem(row, 4, QTableWidgetItem(f.recommended_action))
-            self.findings_table.setItem(row, 5, QTableWidgetItem(f.confidence))
         self.findings_table.resizeRowsToContents()
 
         self.scored_table.setRowCount(len(scored))
         for row, item in enumerate(scored):
-            self.scored_table.setItem(row, 0, QTableWidgetItem(f"{item.get('score', 0.0):.1f}"))
+            self.scored_table.setItem(row, 0, QTableWidgetItem(f"{item.get('score', 0.0):.0f}"))
             self.scored_table.setItem(row, 1, QTableWidgetItem(str(item["name"])))
-            self.scored_table.setItem(row, 2, QTableWidgetItem(str(item["pid"])))
-            self.scored_table.setItem(row, 3, QTableWidgetItem(f"{item['ram_mb']:.1f} MB"))
-            self.scored_table.setItem(row, 4, QTableWidgetItem(f"{item['private_mb']:.1f} MB"))
-            self.scored_table.setItem(row, 5, QTableWidgetItem(f"{item.get('growth_mb', 0.0):+.1f} MB"))
-            self.scored_table.setItem(row, 6, QTableWidgetItem(str(item["classification"])))
+            self.scored_table.setItem(row, 2, QTableWidgetItem(f"{item['ram_mb']:,.1f} MB"))
+            self.scored_table.setItem(row, 3, QTableWidgetItem(f"{item.get('growth_mb', 0.0):+.1f} MB"))
+            self.scored_table.setItem(row, 4, QTableWidgetItem(str(item["classification"])))
 
         self._refresh_history_views()
         self._switch_page(4)
 
     def run_clear_workflow(self) -> None:
         if self._cleanup_in_progress:
-            QMessageBox.information(self, "RamRevive", "An optimization task is already running.")
+            QMessageBox.information(self, "RamRevive", "Cleanup is already running.")
             return
         self.clear_btn.setEnabled(False)
-        self.clear_btn.setText("Scanning...")
-        self._run_async(self.optimizer.build_optimization_plan, self._on_optimization_plan_ready)
+        self.clear_btn.setText(" Scanning...")
+        self._run_async(
+            self.optimizer.build_optimization_plan,
+            self._on_optimization_plan_ready,
+            on_error=self._on_optimization_error,
+        )
+
+    def _on_optimization_error(self, err: str) -> None:
+        self._cleanup_in_progress = False
+        self.clear_btn.setEnabled(True)
+        self.clear_btn.setText(" Clean RAM")
+        QMessageBox.warning(self, "RamRevive Error", err)
 
     def _on_optimization_plan_ready(self, plan: dict[str, Any]) -> None:
         self.clear_btn.setEnabled(True)
-        self.clear_btn.setText("Clear Memory")
+        self.clear_btn.setText(" Clean RAM")
 
-        dialog = SafeOptimizationDialog(plan, self)
+        dialog = SafeOptimizationDialog(
+            plan, self, theme=self.config_manager.config.get("theme", "dark")
+        )
         if dialog.exec() != SafeOptimizationDialog.DialogCode.Accepted:
             return
 
         ops = dialog.get_selected_operations()
         if not ops["release_self_gc"] and not ops["trim_candidates"] and not ops["close_candidates"]:
-            QMessageBox.information(self, "RamRevive", "No optimization operations were selected.")
+            QMessageBox.information(self, "RamRevive", "Nothing selected.")
             return
 
         self._cleanup_in_progress = True
         self.clear_btn.setEnabled(False)
-        self.clear_btn.setText("Optimizing...")
+        self.clear_btn.setText(" Cleaning...")
         self._run_async(
             self.optimizer.execute_plan,
             self._on_optimization_executed,
             release_self_gc=ops["release_self_gc"],
             trim_candidates=ops["trim_candidates"],
             close_candidates=ops["close_candidates"],
+            on_error=self._on_optimization_error,
         )
 
     def _on_optimization_executed(self, report: OptimizationReport) -> None:
         self._cleanup_in_progress = False
         self.clear_btn.setEnabled(True)
-        self.clear_btn.setText("Clear Memory")
+        self.clear_btn.setText(" Clean RAM")
         self._on_stats_received(report.after_stats)
         self._refresh_processes_async()
         self._refresh_history_views()
@@ -2655,29 +2765,28 @@ class RamReviveMainWindow(QMainWindow):
     def _on_virtual_memory_loaded(self, vm_info: dict[str, Any]) -> None:
         self.vm_commit_card.set_value(
             f"{vm_info['commit_total_gb']:.1f} / {vm_info['commit_limit_gb']:.1f} GB",
-            f"Commit Utilization: {vm_info['commit_percent']:.1f}%",
+            f"{vm_info['commit_percent']:.0f}% used",
             vm_info["commit_percent"],
         )
         self.vm_peak_card.set_value(
             f"{vm_info['commit_peak_gb']:.1f} GB",
-            f"Kernel Paged: {vm_info['kernel_paged_mb']:.0f} MB | Non-Paged: {vm_info['kernel_nonpaged_mb']:.0f} MB",
+            f"Paged {vm_info['kernel_paged_mb']:.0f} MB",
         )
         if vm_info.get("pagefiles"):
             self.vm_pf_card.set_value(
                 f"{vm_info['pagefile_allocated_mb']:.0f} MB",
-                f"In use: {vm_info['pagefile_used_mb']:.0f} MB (Peak: {vm_info['pagefile_peak_mb']:.0f} MB)",
+                f"{vm_info['pagefile_used_mb']:.0f} MB in use",
                 vm_info["pagefile_percent"],
             )
             self.vm_empty_lbl.setVisible(False)
         else:
-            self.vm_pf_card.set_value("N/A", "No active page file detected", None)
-            err = vm_info.get("cim_error") or "Page file may be disabled or CIM is restricted."
-            self.vm_empty_lbl.setText(f"Pagefile diagnostic note: {err}")
+            self.vm_pf_card.set_value("N/A", "Not active", None)
+            self.vm_empty_lbl.setText("No active pagefile detected.")
             self.vm_empty_lbl.setVisible(True)
 
         auto_flag = vm_info.get("automatic_managed")
-        mode_text = "System Managed" if auto_flag is True else "Manual / Custom" if auto_flag is False else "Unknown"
-        self.vm_pf_mode_card.set_value(mode_text, f"Memory Pressure: {vm_info.get('pressure_level', 'Normal')}")
+        mode_text = "Auto" if auto_flag is True else "Custom" if auto_flag is False else "Unknown"
+        self.vm_pf_mode_card.set_value(mode_text, str(vm_info.get("pressure_level", "Normal")))
 
         pfs = vm_info.get("pagefiles", [])
         self.vm_table.setRowCount(len(pfs))
@@ -2739,12 +2848,10 @@ class RamReviveMainWindow(QMainWindow):
         for row, o in enumerate(opt_logs):
             self.opt_log_table.setItem(row, 0, QTableWidgetItem(str(o["timestamp"])))
             self.opt_log_table.setItem(row, 1, QTableWidgetItem(str(o["action"])))
-            proc_txt = f"{o['process_name']} ({o['pid']})" if o["pid"] else str(o["process_name"])
-            self.opt_log_table.setItem(row, 2, QTableWidgetItem(proc_txt))
-            self.opt_log_table.setItem(row, 3, QTableWidgetItem("Yes" if o["success"] else "No"))
+            self.opt_log_table.setItem(row, 2, QTableWidgetItem(str(o["process_name"])))
+            self.opt_log_table.setItem(row, 3, QTableWidgetItem("Done" if o["success"] else "Failed"))
             self.opt_log_table.setItem(row, 4, QTableWidgetItem(f"{o['before_memory']:.1f}"))
             self.opt_log_table.setItem(row, 5, QTableWidgetItem(f"{o['after_memory']:.1f}"))
-            self.opt_log_table.setItem(row, 6, QTableWidgetItem(str(o["details"])))
 
         ana_logs = self.db.get_analysis_history(limit=100)
         self.analysis_hist_table.setRowCount(len(ana_logs))
@@ -2762,8 +2869,7 @@ class RamReviveMainWindow(QMainWindow):
             self.startup_log_table.setItem(row, 1, QTableWidgetItem(str(st["entry_name"])))
             self.startup_log_table.setItem(row, 2, QTableWidgetItem(str(st["source"])))
             self.startup_log_table.setItem(row, 3, QTableWidgetItem(str(st["action"])))
-            self.startup_log_table.setItem(row, 4, QTableWidgetItem("Yes" if st["success"] else "No"))
-            self.startup_log_table.setItem(row, 5, QTableWidgetItem(str(st["details"])))
+            self.startup_log_table.setItem(row, 4, QTableWidgetItem("Done" if st["success"] else "Failed"))
 
         summaries = self.db.get_daily_summaries(days=30)
         self.daily_summary_table.setRowCount(len(summaries))

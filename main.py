@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
@@ -21,13 +22,16 @@ def configure_logging(base_dir: Path, level_name: str = "INFO") -> None:
     log_file = log_dir / "ramrevive.log"
 
     level = getattr(logging, level_name.upper(), logging.INFO)
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(log_file, maxBytes=1_048_576, backupCount=3, encoding="utf-8")
+    ]
+    if sys.stdout is not None:
+        handlers.append(logging.StreamHandler(sys.stdout))
+
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[
-            RotatingFileHandler(log_file, maxBytes=1_048_576, backupCount=3, encoding="utf-8"),
-            logging.StreamHandler(sys.stdout),
-        ],
+        handlers=handlers,
     )
 
 
@@ -36,10 +40,16 @@ def main() -> int:
     configure_logging(base_dir)
     logger = logging.getLogger("ramrevive.main")
 
-    if sys.platform != "win32":
-        logger.warning("RamRevive is designed for Windows 10/11; running in limited cross-platform mode.")
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2")
+        except Exception:
+            pass
+    else:
+        logger.warning("RamRevive is designed for Windows 10/11; running in limited mode.")
 
     try:
+        from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication
     except ImportError as exc:
         logger.critical("PySide6 is required to run RamRevive: %s", exc)
@@ -51,6 +61,9 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("RamRevive")
     app.setOrganizationName("RamRevive")
+    icon_path = base_dir / "assets" / "icon.ico"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
 
     window = RamReviveMainWindow(base_dir=base_dir)
     window.show()

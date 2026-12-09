@@ -30,15 +30,15 @@ Conventional "one-click RAM cleaners" try to inflate the "Available RAM" number 
 
 | Page | Capabilities |
 |---|---|
-| **Dashboard** | 8 live KPI cards (Total, Used, Available, CPU %, Commit, Pagefile, Active Processes, System Uptime) with metric tooltips, circular utilization gauge, real-time RAM/Commit/CPU PyQtGraph telemetry, top apps table, system overview, and alert banner. |
-| **Applications** | Groups multi-process apps (browsers, Electron apps, IDEs) by executable & PE metadata with cached Windows icons (`IconCache`). Supports **Card View** and **Table View** with distinct **Analyse**, **Clear Memory**, **Close App**, and **Details** actions plus bulk selection. |
-| **Background Apps** | 7-class process filter (`User Application`, `Background User Application`, `Startup Application`, `Windows Service`, `Windows System`, `Security Application`, `Unknown`), combined working-set selection counter, **Trim Selected Memory**, and confirmed **Close Selected Apps**. |
-| **Process Manager** | Searchable, sortable 12-column live process inspector (`PID`, `PPID`, `CPU %`, `Working Set`, `Private/USS`, `Threads`, `Publisher`, `Status`, `Classification`, `Safety Status`, `Executable Path`) with double-click **Advanced Details** (handles, creation time, SQLite history, subprocesses, and double-confirmed Force Close). |
-| **Memory Analysis** | Multi-sample diagnostic findings ranked by severity & confidence, plus investigation priority scoring: $\text{Score} = 0.4M + 0.3G + 0.2P + 0.1B$. |
-| **Startup Manager** | Reads `HKCU`/`HKLM` `Run`, `StartupApproved`, and Startup folders with app icons, publisher metadata, search/filter/sort, impact summary, **Open File Location**, and confirmed **Disable** / **Enable** actions. |
-| **Virtual Memory** | Displays Commit Charge vs. Commit Limit, Peak Commit, Kernel Paged/Non-Paged pools, and per-pagefile allocation/usage via PowerShell CIM (`Win32_PageFileUsage`, `Win32_PageFileSetting`) with Win32 fallback and safe launchers for Windows Virtual Memory Settings, Task Manager, Resource Monitor, and admin-gated `DISM /CheckHealth`. |
-| **Performance History** | Time-range filtered historical charts, **Optimizer / Process Logs**, **Analysis History**, **Startup Changes**, **Daily Summaries**, **RAM / CPU Samples**, CSV export, and confirmed history clearing. |
-| **Settings** | 5 structured sections: **Appearance** (`dark` / `light` / `system` Windows registry theme, accent color, font scaling), **Monitoring** (interval, thresholds, tray/startup), **Optimization & Safety** (confirmation rules, protected process list), **History** (retention, export, clear), and **Application** (version, About, log folder, factory reset). |
+| **Dashboard** | 8 live KPI cards (Total, Used, Available, CPU, Commit, Pagefile, Processes, Uptime), circular utilization gauge, real-time activity graph, top apps list, and quick icon controls. |
+| **Applications** | Groups multi-process apps with Windows icons. Minimal **Cards** and **Table** views with icon-driven **Analyse**, **Trim Memory**, **Close App**, and **Details** actions plus bulk selection. |
+| **Background Apps** | 7-class filter, combined working-set selection counter, **Clean** (working-set trim), and confirmed **Close** / **Close All**. |
+| **Process Manager** | Clean 6-column live inspector (`Process`, `PID`, `RAM`, `CPU`, `Type`, `Safety`) with double-click **Details** (threads, handles, private RAM, subprocesses, history). |
+| **Memory Analysis** | Multi-sample diagnostic findings ranked by severity and high-impact process ranking. |
+| **Startup Manager** | Reads `HKCU`/`HKLM` `Run`, `StartupApproved`, and Startup folders with search/filter/sort and icon toolbar (Impact, Open Folder, Windows Settings, Disable, Enable, Refresh). |
+| **Virtual Memory** | Displays Commit, Peak, Pagefile allocation/usage, and quick launchers for Windows Settings, Task Manager, Resource Monitor, and Health Check. |
+| **Performance History** | Time-range charts, activity logs, CSV exports, and delete-icon history clearing. |
+| **Settings** | Appearance (near-black Dark, Light, System theme, Accent color, Scaling), Monitoring, Safety, History retention, and quick actions. |
 
 ---
 
@@ -84,8 +84,8 @@ RamRevive/
 │   └── windows_api.py                   # Win32 APIs, PE metadata, CIM & StartupApproved registry
 ├── ui/
 │   ├── dashboard.py                     # Main window, sidebar/topbar shell, 9 pages & workers
-│   ├── components.py                    # IconCache, AppCardWidget, gauges, charts & dialogs
-│   └── styles.py                        # Dark, Light & System Fluent-inspired QSS themes
+│   ├── components.py                    # Vector icons, minimal AppCardWidget, gauges, charts & dialogs
+│   └── styles.py                        # Near-black Dark, Light & System QSS themes
 └── tests/
     ├── test_analyzer.py                 # Analyzer, classification, grouping & config tests
     ├── test_database_and_monitor.py     # SQLite migration, corrupt recovery & MonitorWorker tests

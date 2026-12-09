@@ -1,43 +1,43 @@
-"""Windows 11-inspired design system, color tokens, and dark/light/system themes."""
+"""Windows 11-inspired design system, near-black dark palette, light palette, and sizing."""
 
 from __future__ import annotations
 
 import sys
 
 DARK_PALETTE = {
-    "bg_window": "#0B1220",
-    "bg_sidebar": "#111B2E",
-    "bg_card": "#162338",
-    "bg_card_alt": "#1C2C46",
-    "bg_input": "#0E1729",
-    "border": "#26364D",
-    "border_strong": "#334866",
-    "text_primary": "#F5F7FA",
-    "text_secondary": "#9AA8BA",
-    "text_muted": "#72839A",
+    "bg_window": "#050608",
+    "bg_sidebar": "#0A0B0F",
+    "bg_card": "#101217",
+    "bg_card_alt": "#161920",
+    "bg_input": "#08090C",
+    "border": "#1E222B",
+    "border_strong": "#2C3240",
+    "text_primary": "#F3F4F6",
+    "text_secondary": "#9CA3AF",
+    "text_muted": "#6B7280",
     "accent": "#00A8FF",
     "accent_hover": "#0090DB",
-    "cyan": "#00E5FF",
-    "accent_soft": "rgba(0, 168, 255, 0.16)",
-    "success": "#00E676",
-    "success_soft": "rgba(0, 230, 118, 0.14)",
-    "warning": "#FFB020",
-    "warning_soft": "rgba(255, 176, 32, 0.15)",
-    "critical": "#FF5252",
-    "critical_soft": "rgba(255, 82, 82, 0.16)",
-    "chart_bg": "#111B2E",
-    "chart_grid": "#26364D",
-    "table_alt": "#131E31",
+    "cyan": "#22D3EE",
+    "accent_soft": "rgba(0, 168, 255, 0.14)",
+    "success": "#10B981",
+    "success_soft": "rgba(16, 185, 129, 0.14)",
+    "warning": "#F59E0B",
+    "warning_soft": "rgba(245, 158, 11, 0.14)",
+    "critical": "#EF4444",
+    "critical_soft": "rgba(239, 68, 68, 0.15)",
+    "chart_bg": "#0A0B0F",
+    "chart_grid": "#1E222B",
+    "table_alt": "#0D0F14",
 }
 
 LIGHT_PALETTE = {
-    "bg_window": "#F4F7FB",
-    "bg_sidebar": "#E9EFF7",
+    "bg_window": "#F4F6F9",
+    "bg_sidebar": "#ECEFF4",
     "bg_card": "#FFFFFF",
-    "bg_card_alt": "#F1F5FA",
+    "bg_card_alt": "#F1F4F8",
     "bg_input": "#FFFFFF",
-    "border": "#D5DFEC",
-    "border_strong": "#BCCAD9",
+    "border": "#D8DEE9",
+    "border_strong": "#BCC6D6",
     "text_primary": "#0F172A",
     "text_secondary": "#475569",
     "text_muted": "#64748B",
@@ -99,6 +99,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_primary"]};
         font-family: "Segoe UI", "Arial", sans-serif;
         font-size: {base_pt}px;
+        outline: none;
     }}
     QWidget#ScrollContent {{
         background-color: transparent;
@@ -146,7 +147,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_secondary"]};
     }}
     QLabel#SectionTitle {{
-        font-size: 15px;
+        font-size: 14px;
         font-weight: 600;
         color: {p["text_primary"]};
     }}
@@ -169,7 +170,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         background-color: {p["success_soft"]};
         color: {p["success"]};
         border: 1px solid {p["success"]};
-        border-radius: 10px;
+        border-radius: 9px;
         padding: 4px 10px;
         font-size: 11px;
         font-weight: 600;
@@ -179,8 +180,8 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_secondary"]};
         border: 1px solid {p["border"]};
         border-radius: 10px;
-        padding: 5px 12px;
-        font-size: 12px;
+        padding: 4px 10px;
+        font-size: 11px;
         font-weight: 600;
     }}
     QLabel#StatusPill[active="true"] {{
@@ -193,7 +194,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_secondary"]};
         border: none;
         border-radius: 8px;
-        padding: 9px 12px;
+        padding: 8px 12px;
         min-height: 22px;
         text-align: left;
         font-size: {base_pt}px;
@@ -214,7 +215,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_primary"]};
         border: 1px solid {p["border_strong"]};
         border-radius: 8px;
-        padding: 5px 11px;
+        padding: 5px 12px;
         min-height: 22px;
         font-weight: 600;
     }}
@@ -225,11 +226,47 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     QPushButton:focus {{
         border-color: {p["cyan"]};
     }}
+    QPushButton#IconBtn,
+    QPushButton#IconPrimaryBtn,
+    QPushButton#IconWarnBtn,
+    QPushButton#IconDangerBtn {{
+        min-width: 32px;
+        max-width: 32px;
+        min-height: 32px;
+        max-height: 32px;
+        padding: 0px;
+        border-radius: 8px;
+    }}
+    QPushButton#IconPrimaryBtn {{
+        background-color: {p["accent_soft"]};
+        border: 1px solid {p["accent"]};
+    }}
+    QPushButton#IconPrimaryBtn:hover {{
+        background-color: {p["accent"]};
+    }}
+    QPushButton#IconWarnBtn {{
+        background-color: {p["warning_soft"]};
+        border: 1px solid {p["warning"]};
+    }}
+    QPushButton#IconWarnBtn:hover {{
+        background-color: {p["warning"]};
+    }}
+    QPushButton#IconDangerBtn {{
+        background-color: {p["critical_soft"]};
+        border: 1px solid {p["critical"]};
+    }}
+    QPushButton#IconDangerBtn:hover {{
+        background-color: {p["critical"]};
+    }}
     QPushButton:disabled,
     QPushButton#PrimaryButton:disabled,
     QPushButton#SuccessButton:disabled,
     QPushButton#WarningButton:disabled,
-    QPushButton#DangerButton:disabled {{
+    QPushButton#DangerButton:disabled,
+    QPushButton#IconBtn:disabled,
+    QPushButton#IconPrimaryBtn:disabled,
+    QPushButton#IconWarnBtn:disabled,
+    QPushButton#IconDangerBtn:disabled {{
         color: {p["text_muted"]};
         background-color: {p["bg_window"]};
         border: 1px solid {p["border"]};
@@ -244,12 +281,12 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QPushButton#SuccessButton {{
         background-color: {p["success"]};
-        color: #062214;
+        color: #041B12;
         border: none;
     }}
     QPushButton#WarningButton {{
         background-color: {p["warning"]};
-        color: #1F1503;
+        color: #1A1002;
         border: none;
     }}
     QPushButton#DangerButton {{
@@ -262,7 +299,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_primary"]};
         border: 1px solid {p["border_strong"]};
         border-radius: 8px;
-        padding: 6px 10px;
+        padding: 5px 10px;
         min-height: 22px;
     }}
     QPlainTextEdit {{
@@ -271,7 +308,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border: 1px solid {p["border_strong"]};
         border-radius: 8px;
         padding: 8px 10px;
-        min-height: 100px;
+        min-height: 96px;
     }}
     QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
         border-color: {p["accent"]};
@@ -286,14 +323,19 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         selection-color: {p["text_primary"]};
     }}
     QTableWidget::item {{
-        padding: 6px 8px;
+        padding: 4px 8px;
+    }}
+    QTableCornerButton::section {{
+        background-color: {p["bg_card_alt"]};
+        border: none;
+        border-bottom: 1px solid {p["border"]};
     }}
     QHeaderView::section {{
         background-color: {p["bg_card_alt"]};
         color: {p["text_secondary"]};
         border: none;
         border-bottom: 1px solid {p["border"]};
-        padding: 8px 10px;
+        padding: 7px 10px;
         font-weight: 600;
         font-size: 12px;
     }}
@@ -301,7 +343,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border: 1px solid {p["border"]};
         border-radius: 10px;
         background-color: {p["bg_card"]};
-        padding: 8px;
+        padding: 6px;
     }}
     QTabBar::tab {{
         background-color: {p["bg_card_alt"]};
@@ -309,7 +351,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border: 1px solid {p["border"]};
         border-top-left-radius: 8px;
         border-top-right-radius: 8px;
-        padding: 7px 14px;
+        padding: 6px 14px;
         margin-right: 4px;
     }}
     QTabBar::tab:selected {{
@@ -320,13 +362,13 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     QProgressBar {{
         background-color: {p["bg_card_alt"]};
         border: none;
-        border-radius: 4px;
-        height: 7px;
+        border-radius: 3px;
+        height: 6px;
         text-align: center;
     }}
     QProgressBar::chunk {{
         background-color: {p["accent"]};
-        border-radius: 4px;
+        border-radius: 3px;
     }}
     QScrollArea {{
         border: none;
@@ -347,5 +389,23 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QCheckBox {{
         spacing: 8px;
+    }}
+    QCheckBox::indicator {{
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        border: 1px solid {p["border_strong"]};
+        background-color: {p["bg_input"]};
+    }}
+    QCheckBox::indicator:hover {{
+        border-color: {p["accent"]};
+    }}
+    QCheckBox::indicator:checked {{
+        background-color: {p["accent"]};
+        border-color: {p["accent"]};
+    }}
+    QCheckBox::indicator:disabled {{
+        background-color: {p["bg_window"]};
+        border-color: {p["border"]};
     }}
     """
