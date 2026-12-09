@@ -150,6 +150,40 @@ def stage_msix_layout(
     return staging_dir
 
 
+def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> list[Path]:
+    """Export crisp Partner Center listing PNGs (including 300x300 main Store logo) into store_assets/logos/."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    target_dir = out_dir or (ROOT_DIR / "store_assets" / "logos")
+    written = generate_store_logos(icon_path, target_dir)
+
+    if QApplication.instance() is None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        QApplication([])
+
+    src_pix = QPixmap(str(icon_path)) if icon_path.exists() else QPixmap()
+    if src_pix.isNull() and icon_path.exists():
+        src_pix = QIcon(str(icon_path)).pixmap(512, 512)
+
+    canvas = QPixmap(300, 300)
+    canvas.fill(QColor(0, 0, 0, 0))
+    if not src_pix.isNull():
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        scaled = src_pix.scaled(
+            264, 264, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
+        painter.drawPixmap((300 - scaled.width()) // 2, (300 - scaled.height()) // 2, scaled)
+        painter.end()
+    hi_logo = target_dir / "StoreLogo_300x300.png"
+    canvas.save(str(hi_logo), "PNG")
+    written.append(hi_logo)
+    return written
+
+
 def build_msix_package(
     version: str = "1.2.0.0",
     identity_name: str | None = None,
@@ -238,11 +272,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Remove build/dist/spec artifacts and exit cleanly",
     )
+    parser.add_argument(
+        "--export-store-assets",
+        action="store_true",
+        help="Export crisp Partner Center Store PNG logos to store_assets\\logos\\ and exit",
+    )
     args = parser.parse_args(argv)
 
     if args.clean_all:
         clean_build_artifacts()
         print("Cleaned PyInstaller/MSIX build artifacts.")
+        return 0
+
+    if args.export_store_assets:
+        icon_src = ROOT_DIR / "assets" / "icon.ico"
+        if not icon_src.exists():
+            icon_src = ROOT_DIR / "assets" / "taskbar.ico"
+        files = export_store_listing_logos(icon_src)
+        print(f"Exported {len(files)} Store PNG logos to {ROOT_DIR / 'store_assets' / 'logos'}")
         return 0
 
     try:

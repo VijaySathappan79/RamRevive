@@ -130,6 +130,18 @@ def is_admin() -> bool:
         return False
 
 
+def is_msix_packaged() -> bool:
+    """Return True if RamRevive is currently running inside an MSIX / Microsoft Store package."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        length = wintypes.UINT(0)
+        rc = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None)
+        return rc != 15700  # APPMODEL_ERROR_NO_PACKAGE
+    except Exception:
+        return False
+
+
 def get_windows_memory_metrics() -> WindowsMemoryMetrics | None:
     """Collect physical, cached, kernel, and commit metrics from Win32 APIs."""
     if not IS_WINDOWS:
@@ -357,6 +369,11 @@ def set_startup_launch(enabled: bool, app_name: str = "RamRevive") -> tuple[bool
     """Configure per-user Windows Run registry entry for startup launch."""
     if not IS_WINDOWS:
         return False, "Startup registration is only supported on Windows"
+    if is_msix_packaged():
+        return (
+            False,
+            "When installed from Microsoft Store, manage startup launch in Windows Settings -> Apps -> Startup.",
+        )
     try:
         import winreg
 

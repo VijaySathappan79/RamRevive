@@ -159,10 +159,13 @@ def main() -> int:
     logger = logging.getLogger("ramrevive.main")
 
     if sys.platform == "win32":
-        try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2")
-        except Exception:
-            pass
+        from core.windows_api import is_msix_packaged
+
+        if not is_msix_packaged():
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2")
+            except Exception:
+                pass
     else:
         logger.warning("RamRevive is designed for Windows 10/11; running in limited mode.")
 

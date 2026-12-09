@@ -19,7 +19,7 @@ This guide walks through packaging and submitting **RamRevive** as an official W
    ```cmd
    python -m pip install --upgrade pyinstaller
    ```
-2. Package RamRevive directly with your exact reserved Partner Center identity values:
+2. Package RamRevive directly with your exact reserved Partner Center identity values (or double-click [`build_msix.bat`](build_msix.bat)):
    ```cmd
    python build_msix.py ^
      --identity-name "YOUR_RESERVED_IDENTITY_NAME" ^
@@ -31,6 +31,11 @@ This guide walks through packaging and submitting **RamRevive** as an official W
    ```text
    dist\RamRevive_1.2.0.0_x64.msix
    ```
+
+### Pre-Generated Store Listing Assets (`store_assets/`)
+Ready-to-upload Partner Center visual assets are already generated in the repository:
+- **Logos (`store_assets\logos\`):** `StoreLogo_300x300.png` (main Partner Center Store Logo), `StoreLogo.png`, `Square44x44Logo.png`, `Square150x150Logo.png`, `Wide310x150Logo.png`
+- **Screenshots (`store_assets\screenshots\`):** 5 real `1366x768` HiDPI screenshots (`01_dashboard.png` through `05_virtual_memory.png`)
 3. *(Alternative GUI option)* Install Microsoft's **MSIX Packaging Tool** and point it at `dist\RamRevive\RamRevive.exe` using `AppxManifest.xml`.
 
 ---

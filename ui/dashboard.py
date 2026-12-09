@@ -2995,6 +2995,8 @@ class RamReviveMainWindow(QMainWindow):
             self.findings_table.setItem(row, 3, QTableWidgetItem(f.measured_evidence))
             self.findings_table.setItem(row, 4, QTableWidgetItem(f.recommended_action))
         self.findings_table.resizeRowsToContents()
+        for r in range(self.findings_table.rowCount()):
+            self.findings_table.setRowHeight(r, self.findings_table.rowHeight(r) + 12)
 
         self.scored_table.setRowCount(len(scored))
         for row, item in enumerate(scored):

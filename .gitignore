@@ -15,10 +15,13 @@ __pycache__/
 htmlcov/
 coverage.xml
 
-# PyInstaller Packaging Artifacts
+# PyInstaller & Store Packaging Artifacts
 build/
 dist/
 *.spec
+*.msix
+*.cer
+*.pfx
 
 # Runtime Data & Logs
 data/*.db

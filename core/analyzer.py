@@ -178,10 +178,10 @@ class MemoryAnalyzer:
                     title="Critical Physical RAM Utilization" if sustained_critical else "Spike in RAM Utilization",
                     category="Physical Memory",
                     explanation=(
-                        "Physical RAM utilization has remained above the critical threshold across multiple samples, "
-                        "leaving very little headroom before Windows must page active memory to disk."
+                        "RAM usage stayed above your critical alert level across several checks, "
+                        "leaving very little free headroom for active apps."
                         if sustained_critical
-                        else "Physical RAM crossed the critical threshold in the latest sample. Continued monitoring will confirm whether this is sustained."
+                        else "RAM crossed the critical alert level in the latest check. Keep monitoring to see if it stays high."
                     ),
                     affected_process=scored_processes[0]["name"] if scored_processes else "System-wide",
                     measured_evidence=f"RAM usage {ram_pct:.1f}% ({avail_gb:.2f} GB available of {total_gb:.2f} GB)",

@@ -75,3 +75,14 @@ def test_msix_manifest_logos_and_staging(tmp_path: Path) -> None:
     for logo_name in ("StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png", "Wide310x150Logo.png"):
         logo_file = out / "Assets" / logo_name
         assert logo_file.is_file() and logo_file.stat().st_size > 100
+
+    listing_logos = build_msix.export_store_listing_logos(
+        build_exe.ROOT_DIR / "assets" / "icon.ico",
+        out_dir=tmp_path / "listing_logos",
+    )
+    assert (tmp_path / "listing_logos" / "StoreLogo_300x300.png").is_file()
+    assert len(listing_logos) == 5
+
+    from core.windows_api import is_msix_packaged
+
+    assert isinstance(is_msix_packaged(), bool)
