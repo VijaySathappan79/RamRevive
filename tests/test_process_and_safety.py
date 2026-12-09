@@ -89,3 +89,57 @@ def test_graceful_close_application_handles_remaining_pid_and_pid_reuse() -> Non
         res_denied = pm.force_close_application([7777], create_times={7777: 9999.0})
         assert res_denied["success"] is False
         assert "access denied" in res_denied["details"].lower()
+
+
+def test_shell_host_protection_and_group_window_promotion() -> None:
+    pm = ProcessManager()
+    # SystemApps shell host stays Windows System even if holding a window
+    cls_shell = pm.classify_process(
+        pid=5001,
+        name="TextInputHost.exe",
+        exe_path=r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS\TextInputHost.exe",
+        publisher="Microsoft Corporation",
+        is_service=False,
+        has_window=True,
+        is_startup=False,
+        access_denied=False,
+    )
+    assert cls_shell == "Windows System"
+
+    # Own process classifies cleanly as User Application (with Protected Self in SafetyEngine)
+    cls_self = pm.classify_process(
+        pid=os.getpid(),
+        name="python.exe",
+        exe_path="",
+        publisher="",
+        is_service=False,
+        has_window=False,
+        is_startup=False,
+        access_denied=False,
+    )
+    assert cls_self == "User Application"
+
+    # When higher-RAM renderer is non-windowed Startup/Background and sibling holds window,
+    # group_applications promotes the whole app cleanly to User Application.
+    procs = [
+        {
+            "pid": 1001, "name": "discord.exe", "app_name": "Discord", "exe": r"C:\Apps\Discord\Discord.exe",
+            "ram_mb": 400.0, "private_mb": 300.0, "cpu": 1.0, "status": "running", "create_time": 10.0,
+            "has_window": False, "is_startup": True, "protected": False, "classification": "Startup Application",
+            "safe_for_trim": True, "safe_for_close": True, "safe_for_bulk_close": True,
+            "safety_label": "Eligible (Background)", "safety_reason": "BG", "publisher": "Discord Inc.",
+        },
+        {
+            "pid": 1002, "name": "discord.exe", "app_name": "Discord", "exe": r"C:\Apps\Discord\Discord.exe",
+            "ram_mb": 120.0, "private_mb": 90.0, "cpu": 0.5, "status": "running", "create_time": 11.0,
+            "has_window": True, "is_startup": True, "protected": False, "classification": "User Application",
+            "safe_for_trim": True, "safe_for_close": True, "safe_for_bulk_close": True,
+            "safety_label": "Eligible (User App)", "safety_reason": "User", "publisher": "Discord Inc.",
+        },
+    ]
+    groups = pm.group_applications(procs)
+    assert len(groups) == 1
+    assert groups[0]["classification"] == "User Application"
+    assert groups[0]["has_window"] is True
+    assert groups[0]["primary_pid"] == 1002
+    assert groups[0]["ram_mb"] == 520.0

@@ -675,20 +675,39 @@ class DatabaseManager:
                 logger.error("Failed to read optimization history: %s", exc)
                 return []
 
-    def get_process_trend(self, process_name: str, limit: int = 60) -> list[dict[str, Any]]:
+    def get_process_trend(
+        self, process_name: str, limit: int = 60, pid: int | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             try:
                 with self._session() as conn:
-                    rows = conn.execute(
-                        """
-                        SELECT timestamp, pid, working_set, private_bytes, cpu_percent
-                        FROM process_history
-                        WHERE LOWER(process_name) = LOWER(?)
-                        ORDER BY id DESC
-                        LIMIT ?
-                        """,
-                        (process_name, limit),
-                    ).fetchall()
+                    if pid is not None:
+                        rows = conn.execute(
+                            """
+                            SELECT timestamp, pid, working_set, private_bytes, cpu_percent
+                            FROM process_history
+                            WHERE LOWER(process_name) = LOWER(?) AND pid = ?
+                            ORDER BY id DESC
+                            LIMIT ?
+                            """,
+                            (process_name, int(pid), limit),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            """
+                            SELECT timestamp,
+                                   MAX(pid) AS pid,
+                                   ROUND(SUM(working_set), 2) AS working_set,
+                                   ROUND(SUM(private_bytes), 2) AS private_bytes,
+                                   ROUND(MIN(100.0, SUM(cpu_percent)), 1) AS cpu_percent
+                            FROM process_history
+                            WHERE LOWER(process_name) = LOWER(?)
+                            GROUP BY timestamp
+                            ORDER BY MAX(id) DESC
+                            LIMIT ?
+                            """,
+                            (process_name, limit),
+                        ).fetchall()
                     return list(reversed([dict(r) for r in rows]))
             except sqlite3.Error as exc:
                 logger.error("Failed to read process trend: %s", exc)

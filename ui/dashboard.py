@@ -106,19 +106,39 @@ class MonitorWorker(QThread):
         logger.info("MonitorWorker started.")
         last_retention_check = 0.0
         pending_batch: list[dict[str, Any]] = []
+        pending_proc_batch: list[tuple[str, list[dict[str, Any]]]] = []
+        tick_idx = 0
         try:
             while self._running:
                 try:
+                    tick_idx += 1
                     cfg = self.config_manager.config
                     stats = get_memory_stats()
                     stats["_self"] = get_self_resource_usage()
                     self.stats_ready.emit(stats)
 
+                    # Periodically feed lightweight top-20 process telemetry to Analyzer & history DB
+                    top_procs: list[dict[str, Any]] = []
+                    if tick_idx % 8 == 1:
+                        try:
+                            proc_res = self.process_manager.get_process_list(include_full_details=False)
+                            top_procs = proc_res.get("processes", [])[:20]
+                        except Exception:
+                            top_procs = []
+                    self.analyzer.record_observation(stats, top_procs)
+
                     if cfg.get("enable_history", True):
                         pending_batch.append(stats)
+                        if top_procs:
+                            pending_proc_batch.append(
+                                (str(stats.get("timestamp", "")), top_procs)
+                            )
                         if len(pending_batch) >= 5:
                             self.db.record_memory_batch(pending_batch)
                             pending_batch.clear()
+                            for ts, procs_slice in pending_proc_batch:
+                                self.db.record_process_samples(procs_slice, timestamp=ts)
+                            pending_proc_batch.clear()
 
                     now = time.monotonic()
                     if now - last_retention_check > 3600:
@@ -138,9 +158,14 @@ class MonitorWorker(QThread):
                     self.error_occurred.emit(str(exc))
                     self.msleep(1000)
         finally:
-            if pending_batch and self.config_manager.config.get("enable_history", True):
-                self.db.record_memory_batch(pending_batch)
-                pending_batch.clear()
+            if self.config_manager.config.get("enable_history", True):
+                if pending_batch:
+                    self.db.record_memory_batch(pending_batch)
+                    pending_batch.clear()
+                if pending_proc_batch:
+                    for ts, procs_slice in pending_proc_batch:
+                        self.db.record_process_samples(procs_slice, timestamp=ts)
+                    pending_proc_batch.clear()
         logger.info("MonitorWorker stopped.")
 
 
@@ -2125,7 +2150,12 @@ class RamReviveMainWindow(QMainWindow):
             if confirm != QMessageBox.StandardButton.Yes:
                 return
         self._cleanup_in_progress = True
-        self._run_async(self.optimizer.trim_application_groups, self._on_optimization_executed, selected)
+        self._run_async(
+            self.optimizer.trim_application_groups,
+            self._on_optimization_executed,
+            selected,
+            on_error=self._on_optimization_error,
+        )
 
     def _close_selected_user_apps(self) -> None:
         if self._cleanup_in_progress:
@@ -2340,7 +2370,12 @@ class RamReviveMainWindow(QMainWindow):
             if confirm != QMessageBox.StandardButton.Yes:
                 return
         self._cleanup_in_progress = True
-        self._run_async(self.optimizer.trim_application_groups, self._on_optimization_executed, selected)
+        self._run_async(
+            self.optimizer.trim_application_groups,
+            self._on_optimization_executed,
+            selected,
+            on_error=self._on_optimization_error,
+        )
 
     def _close_selected_background_apps(self) -> None:
         if self._cleanup_in_progress:
@@ -2409,6 +2444,7 @@ class RamReviveMainWindow(QMainWindow):
             self.optimizer.trim_application_group,
             self._on_optimization_executed,
             app_group,
+            on_error=self._on_optimization_error,
         )
 
     def _close_single_app(self, app_group: dict[str, Any]) -> None:
@@ -2438,10 +2474,11 @@ class RamReviveMainWindow(QMainWindow):
             self._on_optimization_executed,
             app_groups,
             bulk=bulk,
+            on_error=self._on_optimization_error,
         )
 
     def _inspect_app_group_details(self, app_group: dict[str, Any]) -> None:
-        trend = self.db.get_process_trend(app_group["process_name"], limit=40)
+        trend = self.db.get_process_trend(app_group["process_name"], limit=40, pid=None)
         dlg = ProcessDetailsDialog(
             app_group,
             trend,
@@ -2477,6 +2514,7 @@ class RamReviveMainWindow(QMainWindow):
                     release_self_gc=False,
                     trim_candidates=[cand],
                     close_candidates=[],
+                    on_error=self._on_optimization_error,
                 )
         elif action == "close":
             if "subprocesses" in target:
@@ -2501,23 +2539,40 @@ class RamReviveMainWindow(QMainWindow):
                     release_self_gc=False,
                     trim_candidates=[],
                     close_candidates=[cand],
+                    on_error=self._on_optimization_error,
                 )
         elif action == "force_close":
             pids = list(target.get("pids") or [target["pid"]])
             cts = dict(target.get("create_times") or {target["pid"]: target.get("create_time", 0.0)})
-            res = self.process_manager.force_close_application(pids, cts)
-            self.db.record_optimization(
-                action="force_close",
-                process_name=str(target.get("app_name") or target.get("name")),
-                pid=int(target.get("primary_pid") or target.get("pid", 0)),
-                success=bool(res["success"]),
-                before_memory_mb=float(target.get("ram_mb", 0.0)),
-                after_memory_mb=0.0 if res["success"] else float(target.get("ram_mb", 0.0)),
-                details=str(res["details"]),
+            proc_label = str(target.get("app_name") or target.get("name"))
+            prim_pid = int(target.get("primary_pid") or target.get("pid", 0))
+            before_mb = float(target.get("ram_mb", 0.0))
+
+            def _force_work() -> dict[str, Any]:
+                res = self.process_manager.force_close_application(pids, cts)
+                self.db.record_optimization(
+                    action="force_close",
+                    process_name=proc_label,
+                    pid=prim_pid,
+                    success=bool(res["success"]),
+                    before_memory_mb=before_mb,
+                    after_memory_mb=0.0 if res["success"] else before_mb,
+                    details=str(res["details"]),
+                )
+                return res
+
+            self._cleanup_in_progress = True
+            self._run_async(
+                _force_work,
+                self._on_force_close_done,
+                on_error=self._on_optimization_error,
             )
-            self._refresh_processes_async()
-            self._refresh_history_views()
-            QMessageBox.information(self, "Force Close Result", str(res["details"]))
+
+    def _on_force_close_done(self, res: dict[str, Any]) -> None:
+        self._cleanup_in_progress = False
+        self._refresh_processes_async()
+        self._refresh_history_views()
+        QMessageBox.information(self, "Force Close Result", str(res["details"]))
 
     # ------------------------------------------------------------------
     # Process Manager Flat Table Actions
@@ -2576,7 +2631,7 @@ class RamReviveMainWindow(QMainWindow):
         proc_info = item.data(Qt.ItemDataRole.UserRole)
         if not proc_info:
             return
-        trend = self.db.get_process_trend(proc_info["name"], limit=40)
+        trend = self.db.get_process_trend(proc_info["name"], limit=40, pid=proc_info["pid"])
         siblings = [
             p
             for p in self._latest_processes
@@ -2894,6 +2949,7 @@ class RamReviveMainWindow(QMainWindow):
         if self._cleanup_in_progress:
             QMessageBox.information(self, "RamRevive", "Cleanup is already running.")
             return
+        self._cleanup_in_progress = True
         self.clear_btn.setEnabled(False)
         self.clear_btn.setText(" Scanning...")
         self._run_async(
@@ -2909,6 +2965,7 @@ class RamReviveMainWindow(QMainWindow):
         QMessageBox.warning(self, "RamRevive Error", err)
 
     def _on_optimization_plan_ready(self, plan: dict[str, Any]) -> None:
+        self._cleanup_in_progress = False
         self.clear_btn.setEnabled(True)
         self.clear_btn.setText(" Clean RAM")
 

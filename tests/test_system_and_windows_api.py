@@ -28,6 +28,8 @@ from core.windows_api import (
 
 def test_extract_exe_from_command_variants() -> None:
     assert extract_exe_from_command('"C:\\Program Files\\App\\app.exe" --minimized') == r"C:\Program Files\App\app.exe"
+    assert extract_exe_from_command(r"C:\Program Files\Docker\Docker\Docker Desktop.exe --autostart") == r"C:\Program Files\Docker\Docker\Docker Desktop.exe"
+    assert extract_exe_from_command(r"C:\Program Files\Cloudflare\Cloudflare WARP\Cloudflare WARP.exe") == r"C:\Program Files\Cloudflare\Cloudflare WARP\Cloudflare WARP.exe"
     assert extract_exe_from_command(r"C:\Tools\helper.exe /tray") == r"C:\Tools\helper.exe"
     assert extract_exe_from_command(r"C:\Apps\demo.exe -flag") == r"C:\Apps\demo.exe"
     assert extract_exe_from_command("") == ""

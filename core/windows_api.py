@@ -370,8 +370,9 @@ def set_startup_launch(enabled: bool, app_name: str = "RamRevive") -> tuple[bool
                 if getattr(sys, "frozen", False):
                     cmd = f'"{exe_path}"'
                 else:
-                    pythonw = exe_path.replace("python.exe", "pythonw.exe")
-                    runner = pythonw if os.path.exists(pythonw) else exe_path
+                    exe_p = Path(exe_path)
+                    pythonw = exe_p.with_name("pythonw.exe")
+                    runner = str(pythonw) if (exe_p.name.lower() == "python.exe" and pythonw.exists()) else exe_path
                     cmd = f'"{runner}" "{script_path}"'
                 winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, cmd)
                 return True, "Startup launch enabled"
@@ -488,7 +489,7 @@ def get_windowed_pids() -> set[int]:
 
 
 def extract_exe_from_command(command: str) -> str:
-    """Parse an executable path out of a Windows startup command string."""
+    """Parse an executable path out of a Windows startup command string (handles unquoted spaces)."""
     cmd = (command or "").strip()
     if not cmd:
         return ""
@@ -496,17 +497,26 @@ def extract_exe_from_command(command: str) -> str:
         end = cmd.find('"', 1)
         if end > 1:
             return os.path.expandvars(cmd[1:end])
+
+    # Handle unquoted paths with spaces (e.g. C:\Program Files\Docker\Docker Desktop.exe --arg)
+    lower = cmd.lower()
+    for ext in (".exe", ".bat", ".cmd", ".com", ".msi", ".lnk"):
+        pos = 0
+        while True:
+            idx = lower.find(ext, pos)
+            if idx == -1:
+                break
+            end_pos = idx + len(ext)
+            if end_pos == len(cmd) or cmd[end_pos].isspace() or cmd[end_pos] in ('"', ","):
+                return os.path.expandvars(cmd[:end_pos].strip('"'))
+            pos = end_pos
+
     try:
         parts = shlex.split(cmd, posix=False)
         if parts:
             return os.path.expandvars(parts[0].strip('"'))
     except ValueError:
         pass
-    # Fallback: match up to .exe
-    lower = cmd.lower()
-    idx = lower.find(".exe")
-    if idx != -1:
-        return os.path.expandvars(cmd[: idx + 4].strip('"'))
     return ""
 
 
@@ -599,13 +609,21 @@ def get_startup_entries() -> list[dict[str, Any]]:
         (
             "User Startup Folder",
             Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup",
+            _read_startup_approved(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
+            ),
         ),
         (
             "All Users Startup Folder",
             Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs\Startup",
+            _read_startup_approved(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
+            ),
         ),
     ]
-    for source_label, folder in folder_locations:
+    for source_label, folder, folder_approved in folder_locations:
         try:
             if not folder.exists():
                 continue
@@ -614,6 +632,7 @@ def get_startup_entries() -> list[dict[str, Any]]:
                     continue
                 target_exe = _resolve_shortcut_target(item) if item.suffix.lower() == ".lnk" else str(item)
                 meta = get_exe_metadata(target_exe) if target_exe else {}
+                enabled = folder_approved.get(item.name.lower(), True)
                 entries.append(
                     {
                         "name": item.stem,
@@ -621,7 +640,7 @@ def get_startup_entries() -> list[dict[str, Any]]:
                         "publisher": meta.get("publisher") or "Unknown Publisher",
                         "exe_path": target_exe or str(item),
                         "command": str(item),
-                        "enabled": True,
+                        "enabled": enabled,
                         "source": source_label,
                         "registry_key": "",
                         "approved_key": "",

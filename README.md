@@ -10,7 +10,7 @@
 [![Download EXE](https://img.shields.io/badge/Download-RamRevive.exe-00A8FF?style=for-the-badge&logo=windows-terminal&logoColor=white)](https://github.com/VijaySathappan79/RamRevive/raw/main/RamRevive.exe)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![GUI](https://img.shields.io/badge/UI-PySide6%20Native-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![Tests](https://img.shields.io/badge/Pytest-44%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
+[![Tests](https://img.shields.io/badge/Pytest-46%20Passing-00E676?style=for-the-badge&logo=pytest&logoColor=black)](#-testing--verification)
 
 </div>
 
@@ -170,7 +170,7 @@ python main.py
 
 ## Testing & Verification
 
-Run bytecode compilation, dependency checks, the full **44-test** `pytest` suite, and coverage analysis:
+Run bytecode compilation, dependency checks, the full **46-test** `pytest` suite, and coverage analysis:
 
 ```cmd
 python -m compileall -q core ui main.py build_exe.py

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,7 @@ class MemoryAnalyzer:
     """
 
     def __init__(self, warning_threshold: float = 80.0, critical_threshold: float = 90.0) -> None:
+        self._lock = threading.RLock()
         self.warning_threshold = float(warning_threshold)
         self.critical_threshold = float(critical_threshold)
         self._system_history: deque[dict[str, Any]] = deque(maxlen=120)
@@ -43,32 +45,34 @@ class MemoryAnalyzer:
         self._sample_counter = 0
 
     def update_thresholds(self, warning_threshold: float, critical_threshold: float) -> None:
-        self.warning_threshold = float(warning_threshold)
-        self.critical_threshold = float(critical_threshold)
+        with self._lock:
+            self.warning_threshold = float(warning_threshold)
+            self.critical_threshold = float(critical_threshold)
 
     def record_observation(self, stats: dict[str, Any], processes: list[dict[str, Any]]) -> None:
         """Record system and top-process samples for temporal correlation."""
-        self._sample_counter += 1
-        self._system_history.append(
-            {
-                "percent": float(stats.get("percent", 0.0)),
-                "available": float(stats.get("available", 0.0)),
-                "total": float(stats.get("total", 1.0)),
-                "commit_percent": float(stats.get("commit_percent", 0.0)),
-                "swap_percent": float(stats.get("swap_percent", 0.0)),
-            }
-        )
-        seen: set[tuple[int, float]] = set()
-        for p in processes[:60]:
-            key = (int(p["pid"]), float(p.get("create_time", 0.0)))
-            seen.add(key)
-            self._proc_history[key].append(float(p["ram_mb"]))
+        with self._lock:
+            self._sample_counter += 1
+            self._system_history.append(
+                {
+                    "percent": float(stats.get("percent", 0.0)),
+                    "available": float(stats.get("available", 0.0)),
+                    "total": float(stats.get("total", 1.0)),
+                    "commit_percent": float(stats.get("commit_percent", 0.0)),
+                    "swap_percent": float(stats.get("swap_percent", 0.0)),
+                }
+            )
+            seen: set[tuple[int, float]] = set()
+            for p in processes[:60]:
+                key = (int(p["pid"]), float(p.get("create_time", 0.0)))
+                seen.add(key)
+                self._proc_history[key].append(float(p["ram_mb"]))
 
-        # Clean up dead PID keys occasionally
-        if len(self._proc_history) > 300:
-            stale = [k for k in self._proc_history if k not in seen]
-            for k in stale:
-                self._proc_history.pop(k, None)
+            # Clean up dead PID keys occasionally
+            if len(self._proc_history) > 300:
+                stale = [k for k in self._proc_history if k not in seen]
+                for k in stale:
+                    self._proc_history.pop(k, None)
 
     def score_candidates(
         self, stats: dict[str, Any], processes: list[dict[str, Any]]
@@ -78,6 +82,12 @@ class MemoryAnalyzer:
             Score = 0.4*M + 0.3*G + 0.2*P + 0.1*B
         All sub-scores normalized to 0..100. High score = investigate first, not auto-kill.
         """
+        with self._lock:
+            return self._score_candidates_locked(stats, processes)
+
+    def _score_candidates_locked(
+        self, stats: dict[str, Any], processes: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         total_ram_mb = max(1.0, float(stats.get("total", 1)) / (1024 * 1024))
         sys_pressure_factor = min(1.0, max(0.2, float(stats.get("percent", 0.0)) / 100.0))
 
@@ -131,6 +141,12 @@ class MemoryAnalyzer:
         self, stats: dict[str, Any], processes: list[dict[str, Any]]
     ) -> dict[str, Any]:
         """Run full diagnostic analysis and return findings, candidate scores, and summary."""
+        with self._lock:
+            return self._analyze_locked(stats, processes)
+
+    def _analyze_locked(
+        self, stats: dict[str, Any], processes: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         self.record_observation(stats, processes)
         scored_processes = self.score_candidates(stats, processes)
 
@@ -388,14 +404,15 @@ class MemoryAnalyzer:
         proc_count = int(app_group.get("process_count", 1))
         name_l = str(app_group.get("process_name", "")).lower()
 
-        growth_total = 0.0
-        max_samples = 0
-        for sub in app_group.get("subprocesses", []):
-            key = (int(sub["pid"]), float(sub.get("create_time", 0.0)))
-            hist = list(self._proc_history.get(key, []))
-            max_samples = max(max_samples, len(hist))
-            if len(hist) >= 2:
-                growth_total += hist[-1] - hist[0]
+        with self._lock:
+            growth_total = 0.0
+            max_samples = 0
+            for sub in app_group.get("subprocesses", []):
+                key = (int(sub["pid"]), float(sub.get("create_time", 0.0)))
+                hist = list(self._proc_history.get(key, []))
+                max_samples = max(max_samples, len(hist))
+                if len(hist) >= 2:
+                    growth_total += hist[-1] - hist[0]
 
         observations: list[str] = [
             f"Combined Working Set: {ram_mb:.1f} MB ({share_pct:.1f}% of physical RAM) across {proc_count} process(es).",

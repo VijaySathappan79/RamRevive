@@ -6,6 +6,7 @@ import ctypes
 import logging
 import os
 import sys
+import threading
 import time
 from typing import Any
 
@@ -50,6 +51,7 @@ class ProcessManager:
 
     def __init__(self, protected_processes: list[str] | None = None) -> None:
         self.safety = SafetyEngine(protected_processes)
+        self._lock = threading.RLock()
         self._proc_cache: dict[tuple[int, float], psutil.Process] = {}
         self._exe_cache: dict[tuple[int, float], str] = {}
         self._denied_exe_cache: set[tuple[int, float]] = set()
@@ -103,17 +105,22 @@ class ProcessManager:
         if pid <= 4:
             return "Windows System"
 
+        if pid == self._own_pid:
+            return "User Application"
+
         if is_service:
             return "Windows Service"
 
         if name_l in CRITICAL_SYSTEM_NAMES:
             return "Windows System"
 
+        if exe_l and r"\windows\systemapps" in exe_l:
+            return "Windows System"
+
         if exe_l and (
             r"\windows\system32" in exe_l
             or r"\windows\syswow64" in exe_l
             or r"\windows\winsxs" in exe_l
-            or r"\windows\systemapps" in exe_l
         ):
             if has_window and name_l not in CRITICAL_SYSTEM_NAMES and name_l != "svchost.exe":
                 return "User Application"
@@ -144,6 +151,15 @@ class ProcessManager:
         Return sorted process list (by working set descending), safety assessments,
         and summary counts.
         """
+        with self._lock:
+            return self._get_process_list_locked(
+                include_full_details=include_full_details,
+                fast_memory=fast_memory,
+            )
+
+    def _get_process_list_locked(
+        self, include_full_details: bool = True, fast_memory: bool = False
+    ) -> dict[str, Any]:
         processes: list[dict[str, Any]] = []
         access_denied_count = 0
         seen_keys: set[tuple[int, float]] = set()
@@ -155,7 +171,7 @@ class ProcessManager:
 
         attrs = (
             ["pid", "name", "create_time", "memory_info"]
-            if fast_memory
+            if (fast_memory or not include_full_details)
             else ["pid", "ppid", "name", "status", "create_time"]
         )
         for proc in psutil.process_iter(attrs):
@@ -254,9 +270,11 @@ class ProcessManager:
                             exe_path = ""
                             self._denied_exe_cache.add(cache_key)
                 else:
-                    mem_info = cached.memory_info()
+                    mem_info = proc.info.get("memory_info")
+                    if mem_info is None:
+                        mem_info = cached.memory_info()
                     rss_bytes = int(mem_info.rss)
-                    private_bytes = int(getattr(mem_info, "private", 0) or 0)
+                    private_bytes = int(getattr(mem_info, "private", 0) or rss_bytes)
 
                 meta = get_exe_metadata(exe_path) if exe_path else {}
                 publisher = meta.get("publisher") or ""
@@ -341,7 +359,7 @@ class ProcessManager:
         }
         for p in processes:
             if not p["has_window"] and p["exe"] and p["exe"].lower() in windowed_exes:
-                if p["classification"] == "Background User Application":
+                if p["classification"] in ("Background User Application", "Startup Application"):
                     p["classification"] = "User Application"
                     p["category"] = "User Application"
                     a = self.safety.assess(
@@ -352,6 +370,10 @@ class ProcessManager:
                         publisher=p["publisher"],
                         is_service=bool(p["service_names"]),
                     )
+                    p["protected"] = a.is_protected
+                    p["safe_for_trim"] = a.safe_for_trim
+                    p["safe_for_close"] = a.safe_for_close
+                    p["safe_for_bulk_close"] = a.safe_for_bulk_close
                     p["safety_label"] = a.safety_label
                     p["safety_reason"] = a.reason
 
@@ -414,14 +436,25 @@ class ProcessManager:
                 grp["private_mb"] = round(grp["private_mb"] + float(p["private_mb"]), 2)
                 grp["cpu"] = round(min(100.0, grp["cpu"] + float(p["cpu"])), 1)
                 grp["subprocesses"].append(p)
+                grp["is_startup"] = grp["is_startup"] or bool(p.get("is_startup"))
                 if p.get("has_window") and not grp["has_window"]:
                     grp["has_window"] = True
                     grp["primary_pid"] = p["pid"]
+                    if not grp["protected"] and not p.get("protected") and p["classification"] == "User Application":
+                        grp["classification"] = "User Application"
+                        grp["safe_for_trim"] = bool(p.get("safe_for_trim", True))
+                        grp["safe_for_close"] = bool(p.get("safe_for_close", True))
+                        grp["safe_for_bulk_close"] = bool(p.get("safe_for_bulk_close", True))
+                        grp["safety_label"] = p.get("safety_label", grp["safety_label"])
+                        grp["safety_reason"] = p.get("safety_reason", grp["safety_reason"])
                 if p.get("protected"):
                     grp["protected"] = True
                     grp["safe_for_trim"] = False
                     grp["safe_for_close"] = False
                     grp["safe_for_bulk_close"] = False
+                    if "Protected" in p.get("safety_label", ""):
+                        grp["safety_label"] = p["safety_label"]
+                        grp["safety_reason"] = p.get("safety_reason", grp["safety_reason"])
 
         grouped_list = list(groups.values())
         grouped_list.sort(key=lambda g: g["ram_mb"], reverse=True)

@@ -30,6 +30,13 @@ CRITICAL_SYSTEM_NAMES = {
     "spoolsv.exe",
     "lsaiso.exe",
     "secure system",
+    "textinputhost.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "searchapp.exe",
+    "lockapp.exe",
+    "applicationframehost.exe",
 }
 
 SECURITY_PROCESS_NAMES = {

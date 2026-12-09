@@ -83,6 +83,13 @@ class SystemInfoProvider:
                 info["os_build"] = str(os_data["BuildNumber"])
             if cpu_list and cpu_list[0].get("Name"):
                 info["cpu_name"] = str(cpu_list[0]["Name"]).strip()
+            if cpu_list and cpu_list[0].get("MaxClockSpeed"):
+                try:
+                    max_mhz = float(cpu_list[0]["MaxClockSpeed"])
+                    if max_mhz > 0:
+                        info["cpu_max_mhz"] = round(max_mhz, 0)
+                except (TypeError, ValueError):
+                    pass
 
         dimms = run_powershell_json("physical_memory", timeout=12)
         if dimms["success"] and dimms["data"]:

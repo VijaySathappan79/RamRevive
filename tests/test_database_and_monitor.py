@@ -150,3 +150,31 @@ def test_monitor_worker_start_emit_and_clean_stop(tmp_path: Path) -> None:
     assert worker.wait(3000) is True
     assert len(received) >= 1
     assert received[0]["total"] > 0
+
+
+def test_process_trend_per_pid_and_grouped_aggregation(tmp_path: Path) -> None:
+    db = DatabaseManager(tmp_path / "trend.db")
+    db.record_process_samples(
+        [
+            {"name": "chrome.exe", "pid": 101, "ram_mb": 200.0, "private_mb": 150.0, "cpu": 2.0, "classification": "User Application"},
+            {"name": "chrome.exe", "pid": 102, "ram_mb": 300.0, "private_mb": 220.0, "cpu": 3.0, "classification": "User Application"},
+        ],
+        timestamp="2026-12-10T00:00:01",
+    )
+    db.record_process_samples(
+        [
+            {"name": "chrome.exe", "pid": 101, "ram_mb": 210.0, "private_mb": 155.0, "cpu": 1.5, "classification": "User Application"},
+            {"name": "chrome.exe", "pid": 102, "ram_mb": 340.0, "private_mb": 250.0, "cpu": 4.0, "classification": "User Application"},
+        ],
+        timestamp="2026-12-10T00:00:15",
+    )
+
+    grouped_trend = db.get_process_trend("chrome.exe", limit=20, pid=None)
+    assert len(grouped_trend) == 2
+    assert grouped_trend[0]["working_set"] == 500.0
+    assert grouped_trend[1]["working_set"] == 550.0
+
+    pid_trend = db.get_process_trend("chrome.exe", limit=20, pid=101)
+    assert len(pid_trend) == 2
+    assert pid_trend[0]["working_set"] == 200.0
+    assert pid_trend[1]["working_set"] == 210.0
