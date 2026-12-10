@@ -37,8 +37,8 @@ def write_version_file(target_path: Path) -> Path:
     """Generate a PyInstaller VSVersionInfo resource file for RamRevive.exe."""
     content = """VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 2, 0, 0),
-    prodvers=(1, 2, 0, 0),
+    filevers=(1, 2, 2, 0),
+    prodvers=(1, 2, 2, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -53,12 +53,12 @@ def write_version_file(target_path: Path) -> Path:
         [
           StringStruct('CompanyName', 'RamRevive'),
           StringStruct('FileDescription', 'RamRevive - Windows Memory Optimizer'),
-          StringStruct('FileVersion', '1.2.0.0'),
+          StringStruct('FileVersion', '1.2.2.0'),
           StringStruct('InternalName', 'RamRevive'),
           StringStruct('LegalCopyright', 'RamRevive Open Source'),
           StringStruct('OriginalFilename', 'RamRevive.exe'),
           StringStruct('ProductName', 'RamRevive'),
-          StringStruct('ProductVersion', '1.2.0.0'),
+          StringStruct('ProductVersion', '1.2.2.0'),
         ]
       )
     ]),
@@ -86,11 +86,17 @@ def resolve_exe_icon_path() -> Path:
     return ROOT_DIR / "assets" / "icon.ico"
 
 
+def resolve_exe_manifest_path() -> Path:
+    """Return custom Windows PerMonitorV2 application manifest path."""
+    return ROOT_DIR / "assets" / "ramrevive.exe.manifest"
+
+
 def build_pyinstaller_command(
     python_exe: Path,
     mode: str = "onefile",
     clean: bool = True,
     version_file: Path | None = None,
+    manifest_file: Path | None = None,
 ) -> list[str]:
     """Build the PyInstaller CLI argument list for RamRevive."""
     if mode not in ("onefile", "onedir"):
@@ -115,6 +121,9 @@ def build_pyinstaller_command(
     icon_path = resolve_exe_icon_path()
     if icon_path.exists():
         cmd.extend(["--icon", str(icon_path)])
+    eff_manifest = manifest_file or resolve_exe_manifest_path()
+    if eff_manifest.exists():
+        cmd.extend(["--manifest", str(eff_manifest)])
     if version_file is not None and version_file.exists():
         cmd.extend(["--version-file", str(version_file)])
     if clean:

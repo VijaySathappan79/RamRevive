@@ -213,6 +213,23 @@ def validate_msix_staging(staging_dir: Path) -> dict[str, object]:
         if not req_file.is_file():
             raise FileNotFoundError(f"Required runtime file missing from MSIX staging: {req_file}")
 
+    exe_path = staging_dir / exe_rel
+    if sys.platform == "win32" and exe_path.stat().st_size > 1024:
+        try:
+            import win32api  # type: ignore
+
+            hmod = win32api.LoadLibraryEx(str(exe_path), 0, 2)  # LOAD_LIBRARY_AS_DATAFILE
+            try:
+                manifest_xml = win32api.LoadResource(hmod, 24, 1).decode("utf-8", errors="replace")
+            finally:
+                win32api.FreeLibrary(hmod)
+            if "PerMonitorV2" not in manifest_xml:
+                raise ValueError(
+                    f"Embedded Win32 manifest in {exe_rel} is missing PerMonitorV2 DPI awareness."
+                )
+        except ImportError:
+            pass
+
     expected_logo_dims = {
         "Assets/StoreLogo.png": (50, 50),
         "Assets/Square44x44Logo.png": (44, 44),
@@ -363,7 +380,7 @@ def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> 
 
 
 def build_msix_package(
-    version: str = "1.2.1.0",
+    version: str = "1.2.2.0",
     identity_name: str | None = None,
     publisher: str | None = None,
     publisher_display_name: str | None = None,
@@ -468,7 +485,7 @@ def build_msix_package(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare and build Microsoft Store MSIX for RamRevive")
-    parser.add_argument("--version", default="1.2.1.0", help="4-part MSIX version (default: 1.2.1.0; revision must be 0)")
+    parser.add_argument("--version", default="1.2.2.0", help="4-part MSIX version (default: 1.2.2.0; revision must be 0)")
     parser.add_argument("--identity-name", default=None, help="Reserved Partner Center Package/Identity/Name")
     parser.add_argument("--publisher", default=None, help="Reserved Partner Center Publisher CN=...")
     parser.add_argument("--publisher-display-name", default=None, help="Partner Center PublisherDisplayName")

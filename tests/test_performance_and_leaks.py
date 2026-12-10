@@ -6,6 +6,7 @@ import gc
 import os
 import shutil
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -72,9 +73,10 @@ def test_self_resource_usage_and_batched_db_writes(tmp_path: Path) -> None:
     assert self_stats["threads"] >= 1
 
     db = DatabaseManager(tmp_path / "batch.db")
+    base_ts = datetime.now() - timedelta(minutes=1)
     samples = [
         {
-            "timestamp": f"2026-12-09T12:00:0{i}",
+            "timestamp": (base_ts + timedelta(seconds=i)).isoformat(timespec="seconds"),
             "used": 8 * 1024 ** 3,
             "available": 8 * 1024 ** 3,
             "percent": 50.0 + i,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import subprocess
+import os
 import sys
 import time
 from collections import deque
@@ -3352,7 +3352,7 @@ class RamReviveMainWindow(QMainWindow):
         log_dir.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
             try:
-                subprocess.Popen(["explorer.exe", str(log_dir)])
+                os.startfile(str(log_dir))
             except OSError as exc:
                 QMessageBox.warning(self, "Log Folder", f"Could not open folder: {exc}")
 

@@ -67,6 +67,11 @@ def test_open_windows_tool_rejects_arbitrary_commands() -> None:
         assert ok2 is True
         mock_popen.assert_called_once()
 
+    with patch("core.windows_api.os.startfile", create=True) as mock_startfile:
+        ok3, _ = open_windows_tool("startup_apps")
+        assert ok3 is True
+        mock_startfile.assert_called_once_with("ms-settings:startupapps")
+
 
 def test_open_file_location_validation(tmp_path: Path) -> None:
     ok_missing, msg_missing = open_file_location(str(tmp_path / "missing.exe"))
@@ -157,7 +162,7 @@ def test_system_info_hardware_and_virtual_memory_cim_and_fallback() -> None:
         "error": "",
         "data": {"DeviceLocator": "DIMM A1", "Manufacturer": "Micron", "Capacity": 16 * (1024 ** 3), "Speed": 5600},
     }
-    with patch("core.system_info.run_powershell_json", side_effect=[os_cpu_payload, dimm_payload]):
+    with patch("core.system_info.query_cim_inprocess", side_effect=[os_cpu_payload, dimm_payload]):
         hw_cim = provider.get_static_hardware_info(force_refresh=True)
         assert hw_cim["os_name"] == "Microsoft Windows 11 Pro"
         assert hw_cim["cpu_name"] == "Intel Core Ultra"

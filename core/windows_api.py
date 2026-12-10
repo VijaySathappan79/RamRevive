@@ -299,9 +299,181 @@ def run_powershell_json(query_key: str, timeout: int = 15) -> dict[str, Any]:
         return {"success": False, "error": f"JSON parse error: {exc}", "data": None}
 
 
+def _query_registry_fallback(query_key: str) -> dict[str, Any]:
+    """Read-only Windows Registry fallback when WMI COM is restricted."""
+    if not IS_WINDOWS:
+        return {"success": False, "error": "Windows only", "data": None}
+    import winreg
+
+    try:
+        if query_key == "os_cpu_info":
+            os_info: dict[str, Any] = {}
+            cpu_info: dict[str, Any] = {}
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+            ) as k:
+                build = str(winreg.QueryValueEx(k, "CurrentBuildNumber")[0] or "")
+                prod = str(winreg.QueryValueEx(k, "ProductName")[0] or "")
+                try:
+                    if build and int(build) >= 22000 and "Windows 10" in prod:
+                        prod = prod.replace("Windows 10", "Windows 11", 1)
+                except ValueError:
+                    pass
+                os_info = {"Caption": f"Microsoft {prod}".strip(), "BuildNumber": build}
+            try:
+                with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+                ) as ck:
+                    cpu_name = str(winreg.QueryValueEx(ck, "ProcessorNameString")[0] or "").strip()
+                    mhz = int(winreg.QueryValueEx(ck, "~MHz")[0] or 0)
+                    cpu_info = {"Name": cpu_name, "MaxClockSpeed": mhz}
+            except OSError:
+                pass
+            return {"success": True, "error": "", "data": {"OS": os_info, "CPU": [cpu_info] if cpu_info else []}}
+
+        if query_key == "pagefile_status":
+            auto_managed: bool | None = None
+            settings_list: list[dict[str, Any]] = []
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
+            ) as mk:
+                try:
+                    raw_pf, _ = winreg.QueryValueEx(mk, "PagingFiles")
+                    pf_entries = raw_pf if isinstance(raw_pf, list) else [raw_pf]
+                    for entry in pf_entries:
+                        parts = str(entry).strip().split()
+                        if not parts:
+                            continue
+                        init_mb = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                        max_mb = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                        auto_managed = init_mb == 0 and max_mb == 0
+                        settings_list.append(
+                            {"Name": parts[0], "InitialSize": init_mb, "MaximumSize": max_mb}
+                        )
+                except OSError:
+                    pass
+            return {
+                "success": True,
+                "error": "",
+                "data": {"AutomaticManagedPagefile": auto_managed, "Usage": [], "Settings": settings_list},
+            }
+    except OSError as exc:
+        return {"success": False, "error": str(exc), "data": None}
+    return {"success": False, "error": f"No registry fallback for {query_key}", "data": None}
+
+
+def query_cim_inprocess(query_key: str) -> dict[str, Any]:
+    """
+    Query WMI/CIM in-process via COM (WbemScripting / Win32_*) without spawning powershell.exe.
+    Falls back to read-only Windows Registry inspection when WMI RPC is unavailable.
+    """
+    if not IS_WINDOWS:
+        return {"success": False, "error": "CIM queries are only supported on Windows", "data": None}
+    if query_key not in ("pagefile_status", "physical_memory", "os_cpu_info"):
+        return {"success": False, "error": f"Unknown query key: {query_key}", "data": None}
+
+    try:
+        import pythoncom  # type: ignore
+        import win32com.client  # type: ignore
+    except ImportError:
+        return _query_registry_fallback(query_key)
+
+    def _exec_wmi() -> dict[str, Any]:
+        # Keep COM wrapper instances scoped inside this helper so all __del__/Release
+        # calls finish before pythoncom.CoUninitialize() runs in the outer finally block.
+        wmi = win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
+        if query_key == "pagefile_status":
+            cs_rows = list(wmi.ExecQuery("SELECT AutomaticManagedPagefile FROM Win32_ComputerSystem"))
+            auto_pf = bool(cs_rows[0].AutomaticManagedPagefile) if cs_rows else None
+            usage = [
+                {
+                    "Name": str(getattr(u, "Name", "") or ""),
+                    "AllocatedBaseSize": int(getattr(u, "AllocatedBaseSize", 0) or 0),
+                    "CurrentUsage": int(getattr(u, "CurrentUsage", 0) or 0),
+                    "PeakUsage": int(getattr(u, "PeakUsage", 0) or 0),
+                    "TempPageFile": bool(getattr(u, "TempPageFile", False)),
+                }
+                for u in wmi.ExecQuery(
+                    "SELECT Name,AllocatedBaseSize,CurrentUsage,PeakUsage,TempPageFile FROM Win32_PageFileUsage"
+                )
+            ]
+            settings = [
+                {
+                    "Name": str(getattr(s, "Name", "") or ""),
+                    "InitialSize": int(getattr(s, "InitialSize", 0) or 0),
+                    "MaximumSize": int(getattr(s, "MaximumSize", 0) or 0),
+                }
+                for s in wmi.ExecQuery("SELECT Name,InitialSize,MaximumSize FROM Win32_PageFileSetting")
+            ]
+            return {
+                "success": True,
+                "error": "",
+                "data": {"AutomaticManagedPagefile": auto_pf, "Usage": usage, "Settings": settings},
+            }
+
+        if query_key == "physical_memory":
+            dimms = [
+                {
+                    "Manufacturer": str(getattr(d, "Manufacturer", "") or ""),
+                    "Capacity": int(getattr(d, "Capacity", 0) or 0),
+                    "Speed": int(getattr(d, "Speed", 0) or 0),
+                    "ConfiguredClockSpeed": int(getattr(d, "ConfiguredClockSpeed", 0) or 0),
+                    "DeviceLocator": str(getattr(d, "DeviceLocator", "") or ""),
+                    "PartNumber": str(getattr(d, "PartNumber", "") or ""),
+                }
+                for d in wmi.ExecQuery(
+                    "SELECT Manufacturer,Capacity,Speed,ConfiguredClockSpeed,DeviceLocator,PartNumber FROM Win32_PhysicalMemory"
+                )
+            ]
+            return {"success": True, "error": "", "data": dimms}
+
+        os_rows = list(
+            wmi.ExecQuery(
+                "SELECT Caption,Version,BuildNumber,OSArchitecture,TotalVisibleMemorySize,FreePhysicalMemory FROM Win32_OperatingSystem"
+            )
+        )
+        os_dict = (
+            {
+                "Caption": str(getattr(os_rows[0], "Caption", "") or ""),
+                "Version": str(getattr(os_rows[0], "Version", "") or ""),
+                "BuildNumber": str(getattr(os_rows[0], "BuildNumber", "") or ""),
+                "OSArchitecture": str(getattr(os_rows[0], "OSArchitecture", "") or ""),
+                "TotalVisibleMemorySize": int(getattr(os_rows[0], "TotalVisibleMemorySize", 0) or 0),
+                "FreePhysicalMemory": int(getattr(os_rows[0], "FreePhysicalMemory", 0) or 0),
+            }
+            if os_rows
+            else {}
+        )
+        cpu_list = [
+            {
+                "Name": str(getattr(c, "Name", "") or ""),
+                "NumberOfCores": int(getattr(c, "NumberOfCores", 0) or 0),
+                "NumberOfLogicalProcessors": int(getattr(c, "NumberOfLogicalProcessors", 0) or 0),
+                "MaxClockSpeed": int(getattr(c, "MaxClockSpeed", 0) or 0),
+            }
+            for c in wmi.ExecQuery(
+                "SELECT Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed FROM Win32_Processor"
+            )
+        ]
+        return {"success": True, "error": "", "data": {"OS": os_dict, "CPU": cpu_list}}
+
+    pythoncom.CoInitialize()
+    try:
+        return _exec_wmi()
+    except Exception as exc:
+        logger.debug("In-process WMI query failed for %s (%s); using registry fallback.", query_key, exc)
+        fb = _query_registry_fallback(query_key)
+        if fb["success"]:
+            return fb
+        return {"success": False, "error": str(exc), "data": None}
+    finally:
+        pythoncom.CoUninitialize()
+
+
 def get_pagefile_cim_status() -> dict[str, Any]:
     """Query Windows page-file usage, settings, and automatic management flag."""
-    res = run_powershell_json("pagefile_status", timeout=15)
+    res = query_cim_inprocess("pagefile_status")
     if not res["success"] or not isinstance(res["data"], dict):
         return {
             "success": False,
@@ -329,17 +501,27 @@ def get_pagefile_cim_status() -> dict[str, Any]:
 def open_windows_tool(tool_key: str) -> tuple[bool, str]:
     """
     Launch a specific built-in Windows diagnostic or settings tool.
-    Only whitelisted tools are permitted.
+    Only whitelisted tools are permitted; settings URIs activate directly via ShellExecute
+    without spawning cmd.exe.
     """
     if not IS_WINDOWS:
         return False, "Windows tools are only available on Windows"
+
+    uri_tools: dict[str, str] = {
+        "startup_apps": "ms-settings:startupapps",
+        "storage_sense": "ms-settings:storagesense",
+    }
+    if tool_key in uri_tools:
+        try:
+            os.startfile(uri_tools[tool_key])
+            return True, f"Launched {tool_key}"
+        except OSError as exc:
+            return False, f"Failed to launch {tool_key}: {exc}"
 
     allowed_tools: dict[str, list[str]] = {
         "taskmgr": ["taskmgr.exe"],
         "resmon": ["resmon.exe"],
         "virtual_memory": ["SystemPropertiesPerformance.exe"],
-        "startup_apps": ["cmd.exe", "/c", "start", "", "ms-settings:startupapps"],
-        "storage_sense": ["cmd.exe", "/c", "start", "", "ms-settings:storagesense"],
     }
     cmd = allowed_tools.get(tool_key)
     if not cmd:
@@ -353,7 +535,7 @@ def open_windows_tool(tool_key: str) -> tuple[bool, str]:
 
 
 def run_dism_check_health() -> dict[str, Any]:
-    """Run read-only DISM component health check (requires Administrator rights)."""
+    """Run read-only DISM component health check directly (requires Administrator rights)."""
     if not IS_WINDOWS:
         return {"success": False, "error": "Windows only", "output": ""}
     if not is_admin():
@@ -362,7 +544,24 @@ def run_dism_check_health() -> dict[str, Any]:
             "error": "Administrator privileges are required to run DISM /CheckHealth.",
             "output": "",
         }
-    return run_powershell(_PS_QUERIES["check_health"], timeout=60)
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run(
+            ["dism.exe", "/Online", "/Cleanup-Image", "/CheckHealth"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            creationflags=creation_flags,
+        )
+        if result.returncode != 0:
+            err = result.stderr.strip() or f"Exited with code {result.returncode}"
+            return {"success": False, "error": err, "output": result.stdout.strip()}
+        return {"success": True, "output": result.stdout.strip(), "error": ""}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "Command timed out", "output": ""}
+    except OSError as exc:
+        return {"success": False, "error": str(exc), "output": ""}
 
 
 def set_startup_launch(enabled: bool, app_name: str = "RamRevive") -> tuple[bool, str]:

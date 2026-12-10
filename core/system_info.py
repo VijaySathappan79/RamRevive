@@ -14,7 +14,7 @@ from core.windows_api import (
     get_pagefile_cim_status,
     get_windows_memory_metrics,
     is_admin,
-    run_powershell_json,
+    query_cim_inprocess,
 )
 
 logger = logging.getLogger("ramrevive.system_info")
@@ -71,7 +71,7 @@ class SystemInfoProvider:
             "boot_time": psutil.boot_time(),
         }
 
-        os_cpu = run_powershell_json("os_cpu_info", timeout=12)
+        os_cpu = query_cim_inprocess("os_cpu_info")
         if os_cpu["success"] and isinstance(os_cpu["data"], dict):
             os_data = os_cpu["data"].get("OS") or {}
             cpu_list = os_cpu["data"].get("CPU") or []
@@ -91,7 +91,7 @@ class SystemInfoProvider:
                 except (TypeError, ValueError):
                     pass
 
-        dimms = run_powershell_json("physical_memory", timeout=12)
+        dimms = query_cim_inprocess("physical_memory")
         if dimms["success"] and dimms["data"]:
             raw_dimms = dimms["data"]
             if isinstance(raw_dimms, dict):

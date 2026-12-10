@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from core.analyzer import MemoryAnalyzer
@@ -21,7 +22,7 @@ def _make_stats(
     used = int(total * (used_pct / 100.0))
     available = total - used
     return {
-        "timestamp": "2026-12-09T18:00:00",
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
         "total": total,
         "available": available,
         "used": used,

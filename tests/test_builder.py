@@ -20,6 +20,8 @@ def test_build_pyinstaller_command_modes() -> None:
     assert "--clean" in cmd_onefile
     assert "--windowed" in cmd_onefile
     assert any("taskbar.ico" in arg for arg in cmd_onefile)
+    assert "--manifest" in cmd_onefile
+    assert any("ramrevive.exe.manifest" in arg for arg in cmd_onefile)
     assert "--exclude-module" in cmd_onefile
     assert "matplotlib" in cmd_onefile
     assert "PySide6.QtPdf" in cmd_onefile
