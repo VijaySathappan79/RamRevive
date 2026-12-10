@@ -175,6 +175,11 @@ def validate_msix_staging(staging_dir: Path) -> dict[str, object]:
         raise ValueError(f"Invalid or placeholder Identity Publisher: {publisher!r}")
     if not _VERSION_RE.match(version):
         raise ValueError(f"Invalid 4-part MSIX Version: {version!r}")
+    if version.split(".")[3] != "0":
+        raise ValueError(
+            f"Microsoft Store requires the 4th version number (Revision) to be 0, got {version!r} "
+            "(e.g., use 1.2.1.0 instead of 1.2.0.1)."
+        )
     if arch != "x64":
         raise ValueError(f"Expected ProcessorArchitecture='x64', got {arch!r}")
 
@@ -358,7 +363,7 @@ def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> 
 
 
 def build_msix_package(
-    version: str = "1.2.0.1",
+    version: str = "1.2.1.0",
     identity_name: str | None = None,
     publisher: str | None = None,
     publisher_display_name: str | None = None,
@@ -463,7 +468,7 @@ def build_msix_package(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare and build Microsoft Store MSIX for RamRevive")
-    parser.add_argument("--version", default="1.2.0.1", help="4-part MSIX version (default: 1.2.0.1)")
+    parser.add_argument("--version", default="1.2.1.0", help="4-part MSIX version (default: 1.2.1.0; revision must be 0)")
     parser.add_argument("--identity-name", default=None, help="Reserved Partner Center Package/Identity/Name")
     parser.add_argument("--publisher", default=None, help="Reserved Partner Center Publisher CN=...")
     parser.add_argument("--publisher-display-name", default=None, help="Partner Center PublisherDisplayName")

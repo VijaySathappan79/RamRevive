@@ -107,8 +107,17 @@ def test_msix_manifest_logos_and_staging(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="placeholder Identity Publisher"):
         build_msix.validate_msix_staging(out)
 
+    # Reject non-zero revision number (Microsoft Store rule)
+    build_msix.render_manifest(
+        template_path=build_exe.ROOT_DIR / "AppxManifest.xml",
+        dest_path=out / "AppxManifest.xml",
+        version="1.2.0.1",
+    )
+    with pytest.raises(ValueError, match="Revision.*to be 0"):
+        build_msix.validate_msix_staging(out)
+
     # Verify .msixupload zip creation
-    dummy_msix = tmp_path / "RamRevive_1.2.0.1_x64.msix"
+    dummy_msix = tmp_path / "RamRevive_1.2.1.0_x64.msix"
     dummy_msix.write_bytes(b"MSIXDATA")
     upload_file = build_msix.create_msixupload(dummy_msix)
     assert upload_file.is_file() and upload_file.suffix == ".msixupload"
