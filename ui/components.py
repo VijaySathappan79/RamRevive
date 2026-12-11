@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from collections import OrderedDict, deque
 from datetime import datetime
 from pathlib import Path
@@ -31,7 +33,8 @@ from PySide6.QtWidgets import (
 )
 
 from core.optimizer import OptimizationCandidate, OptimizationReport
-from ui.styles import get_palette
+from core.windows_api import apply_windows_titlebar_theme
+from ui.styles import get_palette, resolve_effective_theme
 
 
 def _get_dpr() -> float:
@@ -351,6 +354,95 @@ class MetricCard(QFrame):
             self.progress.setVisible(False)
 
 
+class FluentToggle(QCheckBox):
+    """Windows 11 Settings style animated pill toggle switch compatible with QCheckBox API."""
+
+    def __init__(self, theme: str = "dark", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._theme = theme
+        self._knob_pos = 0.0
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(42, 22)
+        self._anim = QPropertyAnimation(self, b"knobPos", self)
+        self._anim.setDuration(120)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.toggled.connect(self._on_toggled)
+
+    def _get_knob_pos(self) -> float:
+        return self._knob_pos
+
+    def _set_knob_pos(self, val: float) -> None:
+        self._knob_pos = float(val)
+        self.update()
+
+    knobPos = Property(float, _get_knob_pos, _set_knob_pos)
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = theme
+        self.update()
+
+    def setChecked(self, checked: bool) -> None:
+        super().setChecked(checked)
+        self._anim.stop()
+        self._knob_pos = 1.0 if checked else 0.0
+        self.update()
+
+    def _on_toggled(self, checked: bool) -> None:
+        target = 1.0 if checked else 0.0
+        if self.isVisible():
+            self._anim.stop()
+            self._anim.setStartValue(self._knob_pos)
+            self._anim.setEndValue(target)
+            self._anim.start()
+        else:
+            self._knob_pos = target
+            self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(42, 22)
+
+    def hitButton(self, pos: Any) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event: Any) -> None:
+        p = get_palette(self._theme)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(1.0, 1.0, float(self.width() - 2), float(self.height() - 2))
+        radius = rect.height() / 2.0
+        if self.isChecked():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p["accent"]))
+        else:
+            painter.setPen(QPen(QColor(p["border_strong"]), 1.3))
+            painter.setBrush(QColor(p["bg_input"]))
+        painter.drawRoundedRect(rect, radius, radius)
+
+        knob_d = 14.0
+        x_off = rect.x() + 3.0 + (rect.width() - knob_d - 6.0) * self._knob_pos
+        y_off = rect.y() + (rect.height() - knob_d) / 2.0
+        knob_color = QColor("#FFFFFF") if self.isChecked() else QColor(p["text_secondary"])
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(knob_color)
+        painter.drawEllipse(QRectF(x_off, y_off, knob_d, knob_d))
+
+
+class FluentDialog(QDialog):
+    """Base dialog applying native Windows 11 DWM dark/light title bar automatically."""
+
+    def __init__(self, parent: QWidget | None = None, theme: str = "dark") -> None:
+        super().__init__(parent)
+        self._dialog_theme = theme
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            apply_windows_titlebar_theme(
+                int(self.winId()), resolve_effective_theme(self._dialog_theme) == "dark"
+            )
+
+
 class SettingRow(QFrame):
     """Windows 11 Settings style horizontal row: label/description on left, control on right."""
 
@@ -637,11 +729,11 @@ class LivePerformanceChart(QFrame):
         self.plot.append_values(ram=ram_pct, commit=commit_pct, cpu=cpu_pct)
 
 
-class SafeOptimizationDialog(QDialog):
+class SafeOptimizationDialog(FluentDialog):
     """User confirmation dialog for the safe optimization pipeline."""
 
     def __init__(self, plan: dict[str, Any], parent: QWidget | None = None, theme: str = "dark") -> None:
-        super().__init__(parent)
+        super().__init__(parent, theme=theme)
         self.setWindowTitle("RamRevive — Clean Memory")
         self.resize(780, 500)
         self.plan = plan
@@ -770,11 +862,13 @@ class SafeOptimizationDialog(QDialog):
         }
 
 
-class OptimizationResultDialog(QDialog):
+class OptimizationResultDialog(FluentDialog):
     """Displays verified before/after memory metrics after optimization completes."""
 
-    def __init__(self, report: OptimizationReport, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+    def __init__(
+        self, report: OptimizationReport, parent: QWidget | None = None, theme: str = "dark"
+    ) -> None:
+        super().__init__(parent, theme=theme)
         self.setWindowTitle("RamRevive — Results")
         self.resize(740, 440)
 
@@ -1055,7 +1149,7 @@ class AppCardWidget(QFrame):
         outer.addLayout(btn_col)
 
 
-class BulkCloseConfirmationDialog(QDialog):
+class BulkCloseConfirmationDialog(FluentDialog):
     """Confirmation window listing exact eligible applications to close gracefully."""
 
     def __init__(
@@ -1066,7 +1160,7 @@ class BulkCloseConfirmationDialog(QDialog):
         parent: QWidget | None = None,
         theme: str = "dark",
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, theme=theme)
         self.setWindowTitle(f"RamRevive — {title_text}")
         self.resize(680, 460)
         p = get_palette(theme)
@@ -1127,11 +1221,13 @@ class BulkCloseConfirmationDialog(QDialog):
         layout.addLayout(btn_row)
 
 
-class ApplicationAnalysisDialog(QDialog):
+class ApplicationAnalysisDialog(FluentDialog):
     """Displays per-application memory analysis findings and recommendations."""
 
-    def __init__(self, analysis: dict[str, Any], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+    def __init__(
+        self, analysis: dict[str, Any], parent: QWidget | None = None, theme: str = "dark"
+    ) -> None:
+        super().__init__(parent, theme=theme)
         self.setWindowTitle(f"{analysis.get('app_name', 'App')} — Analysis")
         self.resize(520, 310)
 
@@ -1168,7 +1264,7 @@ class ApplicationAnalysisDialog(QDialog):
         layout.addLayout(row)
 
 
-class ProcessDetailsDialog(QDialog):
+class ProcessDetailsDialog(FluentDialog):
     """Advanced process & grouped application details dialog (full technical info lives here)."""
 
     def __init__(
@@ -1180,7 +1276,7 @@ class ProcessDetailsDialog(QDialog):
         parent: QWidget | None = None,
         theme: str = "dark",
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, theme=theme)
         display_name = proc_info.get("app_name") or proc_info.get("name") or proc_info.get("process_name", "")
         self.setWindowTitle(f"Details — {display_name}")
         self.resize(720, 510)
@@ -1366,30 +1462,35 @@ class ProcessDetailsDialog(QDialog):
         self.accept()
 
 
-class SelfDiagnosticsDialog(QDialog):
+class SelfDiagnosticsDialog(FluentDialog):
     """Displays RamRevive's own live OS resource footprint and allows exporting a diagnostic snapshot."""
 
-    def __init__(self, snapshot: dict[str, Any], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+    def __init__(
+        self, snapshot: dict[str, Any], parent: QWidget | None = None, theme: str = "dark"
+    ) -> None:
+        super().__init__(parent, theme=theme)
         self.setWindowTitle("RamRevive — Self-Performance Diagnostics")
-        self.resize(520, 420)
+        self.resize(540, 440)
         self._snapshot = dict(snapshot)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
 
-        title = QLabel("RamRevive Self-Usage")
+        title = QLabel("App Resource Usage")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
 
         table = QTableWidget(0, 2)
         table.setHorizontalHeaderLabels(["Metric", "Measured Value"])
+        table.setAlternatingRowColors(True)
+        table.setWordWrap(False)
         table.verticalHeader().setVisible(False)
         table.verticalHeader().setDefaultSectionSize(34)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setShowGrid(False)
         hv = table.horizontalHeader()
+        hv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
 
@@ -1409,7 +1510,9 @@ class SelfDiagnosticsDialog(QDialog):
         table.setRowCount(len(rows))
         for idx, (k, v) in enumerate(rows):
             table.setItem(idx, 0, QTableWidgetItem(k))
-            table.setItem(idx, 1, QTableWidgetItem(v))
+            val_item = QTableWidgetItem(v)
+            val_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            table.setItem(idx, 1, val_item)
         layout.addWidget(table, 1)
 
         btn_row = QHBoxLayout()

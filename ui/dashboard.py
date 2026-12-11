@@ -62,6 +62,7 @@ from ui.components import (
     AppCardWidget,
     ApplicationAnalysisDialog,
     BulkCloseConfirmationDialog,
+    FluentToggle,
     IconCache,
     LightweightLineChart,
     LivePerformanceChart,
@@ -378,12 +379,13 @@ class RamReviveMainWindow(QMainWindow):
 
         self.sb_layout.addStretch(1)
 
-        admin_status = "Admin" if is_admin() else "Standard"
+        admin_status = "Administrator" if is_admin() else "Standard"
         self.priv_label = QLabel(admin_status)
         self.priv_label.setObjectName("MutedText")
+        self.priv_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.sb_layout.addWidget(self.priv_label)
 
-        self.protected_badge = QLabel("Protected")
+        self.protected_badge = QLabel("OS Safety Active")
         self.protected_badge.setObjectName("BadgeProtected")
         self.protected_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.sb_layout.addWidget(self.protected_badge)
@@ -399,9 +401,9 @@ class RamReviveMainWindow(QMainWindow):
         # Top navigation bar
         topbar = QFrame()
         topbar.setObjectName("TopBar")
-        topbar.setMinimumHeight(62)
+        topbar.setMinimumHeight(64)
         tb_layout = QHBoxLayout(topbar)
-        tb_layout.setContentsMargins(20, 10, 20, 10)
+        tb_layout.setContentsMargins(24, 12, 24, 12)
         tb_layout.setSpacing(8)
 
         title_col = QVBoxLayout()
@@ -542,8 +544,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_dashboard_page(self) -> QWidget:
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(18, 12, 18, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 16, 24, 18)
+        layout.setSpacing(12)
 
         self.dash_alert_banner = QFrame()
         self.dash_alert_banner.setObjectName("AlertBanner")
@@ -781,8 +783,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_applications_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 16, 24, 18)
+        layout.setSpacing(12)
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         filter_row = QHBoxLayout()
@@ -898,8 +900,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_background_apps_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 16, 24, 18)
+        layout.setSpacing(12)
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         filter_row = QHBoxLayout()
@@ -1035,8 +1037,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_processes_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 16, 24, 18)
+        layout.setSpacing(12)
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         controls = QHBoxLayout()
@@ -1111,7 +1113,7 @@ class RamReviveMainWindow(QMainWindow):
     def _build_analysis_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(24, 16, 24, 18)
         layout.setSpacing(12)
 
         hdr = QHBoxLayout()
@@ -1179,8 +1181,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_startup_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 16, 24, 18)
+        layout.setSpacing(12)
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         filter_row = QHBoxLayout()
@@ -1269,7 +1271,7 @@ class RamReviveMainWindow(QMainWindow):
     def _build_virtual_ram_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(24, 16, 24, 18)
         layout.setSpacing(12)
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
@@ -1356,8 +1358,8 @@ class RamReviveMainWindow(QMainWindow):
     def _build_history_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 16, 24, 18)
+        layout.setSpacing(12)
         p_init = get_palette(self.config_manager.config.get("theme", "dark"))
 
         top_bar = QHBoxLayout()
@@ -1403,7 +1405,7 @@ class RamReviveMainWindow(QMainWindow):
 
         self.hist_plot = LightweightLineChart(
             max_points=500,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
             series_specs=[("ram", "#00A8FF", False), ("cpu", "#10B981", False)],
         )
         self.hist_plot.setMinimumHeight(175)
@@ -1583,16 +1585,16 @@ class RamReviveMainWindow(QMainWindow):
         self.set_crit_spin.setValue(int(cfg.get("memory_critical_threshold", 90)))
         self.set_crit_spin.setSuffix(" %")
 
-        self.set_auto_mon_chk = QCheckBox()
+        self.set_auto_mon_chk = FluentToggle(theme=cfg.get("theme", "dark"))
         self.set_auto_mon_chk.setChecked(bool(cfg.get("auto_monitoring", True)))
 
-        self.set_notif_chk = QCheckBox()
+        self.set_notif_chk = FluentToggle(theme=cfg.get("theme", "dark"))
         self.set_notif_chk.setChecked(bool(cfg.get("enable_notifications", False)))
 
-        self.set_tray_chk = QCheckBox()
+        self.set_tray_chk = FluentToggle(theme=cfg.get("theme", "dark"))
         self.set_tray_chk.setChecked(bool(cfg.get("minimize_to_tray", False)))
 
-        self.set_startup_chk = QCheckBox()
+        self.set_startup_chk = FluentToggle(theme=cfg.get("theme", "dark"))
         self.set_startup_chk.setChecked(bool(cfg.get("launch_on_startup", False)))
 
         mon_l.addWidget(SettingRow("Refresh interval", "How often live RAM and CPU stats update", self.set_interval_spin))
@@ -1612,7 +1614,7 @@ class RamReviveMainWindow(QMainWindow):
         opt_l.setContentsMargins(0, 0, 0, 0)
         opt_l.setSpacing(0)
 
-        self.set_confirm_chk = QCheckBox()
+        self.set_confirm_chk = FluentToggle(theme=cfg.get("theme", "dark"))
         self.set_confirm_chk.setChecked(bool(cfg.get("confirm_before_cleanup", True)))
         opt_l.addWidget(SettingRow("Confirm before optimization", "Prompt before trimming memory or closing apps", self.set_confirm_chk))
 
@@ -1641,7 +1643,7 @@ class RamReviveMainWindow(QMainWindow):
         hist_l.setContentsMargins(0, 0, 0, 0)
         hist_l.setSpacing(0)
 
-        self.set_history_chk = QCheckBox()
+        self.set_history_chk = FluentToggle(theme=cfg.get("theme", "dark"))
         self.set_history_chk.setChecked(bool(cfg.get("enable_history", True)))
 
         self.set_retention_spin = QSpinBox()
@@ -1838,6 +1840,16 @@ class RamReviveMainWindow(QMainWindow):
         p = get_palette(theme, accent_override=accent)
         if self._page_built[7]:
             self.hist_plot.set_theme(theme)
+        if self._page_built[8]:
+            for chk in (
+                self.set_auto_mon_chk,
+                self.set_notif_chk,
+                self.set_tray_chk,
+                self.set_startup_chk,
+                self.set_confirm_chk,
+                self.set_history_chk,
+            ):
+                chk.set_theme(theme)
 
         for btn, icon_name, role in self._themed_buttons:
             px = int(btn.property("icon_px") or 16)
@@ -2124,7 +2136,7 @@ class RamReviveMainWindow(QMainWindow):
         info["icon_cache_max"] = self.icon_cache._max_icons
         info["growth_trend"] = trend
         info["uptime_str"] = f"{h:02d}h {m:02d}m {s:02d}s" if h else f"{m}m {s}s"
-        dlg = SelfDiagnosticsDialog(info, self)
+        dlg = SelfDiagnosticsDialog(info, self, theme=self._active_theme)
         dlg.exec()
 
     def _on_processes_error(self, err: str) -> None:
@@ -2413,7 +2425,7 @@ class RamReviveMainWindow(QMainWindow):
             selected,
             "Protected Windows, security, and system apps are automatically skipped.",
             self,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(selected, bulk=True)
@@ -2438,7 +2450,7 @@ class RamReviveMainWindow(QMainWindow):
             eligible,
             "Protected Windows, security, and unrecognized processes are automatically skipped.",
             self,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(eligible, bulk=True)
@@ -2646,7 +2658,7 @@ class RamReviveMainWindow(QMainWindow):
             selected,
             "Protected Windows, security, and unrecognized processes are automatically skipped.",
             self,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(selected, bulk=True)
@@ -2667,7 +2679,7 @@ class RamReviveMainWindow(QMainWindow):
     def _analyse_single_app_group(self, app_group: dict[str, Any]) -> None:
         stats = self._latest_stats or get_memory_stats()
         analysis = self.analyzer.analyze_application_group(app_group, stats)
-        dlg = ApplicationAnalysisDialog(analysis, self)
+        dlg = ApplicationAnalysisDialog(analysis, self, theme=self._active_theme)
         dlg.exec()
 
     def _clear_memory_single_app(self, app_group: dict[str, Any]) -> None:
@@ -2730,7 +2742,7 @@ class RamReviveMainWindow(QMainWindow):
             icon_cache=self.icon_cache,
             subprocesses=app_group.get("subprocesses"),
             parent=self,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
         )
         if dlg.exec() == ProcessDetailsDialog.DialogCode.Accepted and dlg.selected_action:
             self._handle_details_action(app_group, dlg.selected_action)
@@ -2913,7 +2925,7 @@ class RamReviveMainWindow(QMainWindow):
             icon_cache=self.icon_cache,
             subprocesses=siblings,
             parent=self,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
         )
         if dlg.exec() == ProcessDetailsDialog.DialogCode.Accepted and dlg.selected_action:
             self._handle_details_action(proc_info, dlg.selected_action)
@@ -2971,7 +2983,7 @@ class RamReviveMainWindow(QMainWindow):
             selected_groups,
             note,
             self,
-            theme=self.config_manager.config.get("theme", "dark"),
+            theme=self._active_theme,
         )
         if dlg.exec() == BulkCloseConfirmationDialog.DialogCode.Accepted:
             self._execute_bulk_close(selected_groups, bulk=False)
@@ -3269,7 +3281,7 @@ class RamReviveMainWindow(QMainWindow):
         self.clear_btn.setText(" Clean RAM")
 
         dialog = SafeOptimizationDialog(
-            plan, self, theme=self.config_manager.config.get("theme", "dark")
+            plan, self, theme=self._active_theme
         )
         if dialog.exec() != SafeOptimizationDialog.DialogCode.Accepted:
             return
@@ -3299,7 +3311,7 @@ class RamReviveMainWindow(QMainWindow):
         self._refresh_processes_async(force=True)
         self._refresh_history_views()
 
-        res_dialog = OptimizationResultDialog(report, self)
+        res_dialog = OptimizationResultDialog(report, self, theme=self._active_theme)
         res_dialog.exec()
 
     # ------------------------------------------------------------------
