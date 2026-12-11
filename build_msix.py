@@ -423,7 +423,7 @@ def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> 
 
 
 def build_msix_package(
-    version: str = "1.2.4.0",
+    version: str = "1.2.6.0",
     identity_name: str | None = None,
     publisher: str | None = None,
     publisher_display_name: str | None = None,
@@ -528,7 +528,7 @@ def build_msix_package(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare and build Microsoft Store MSIX for RamRevive")
-    parser.add_argument("--version", default="1.2.4.0", help="4-part MSIX version (default: 1.2.4.0; revision must be 0)")
+    parser.add_argument("--version", default="1.2.6.0", help="4-part MSIX version (default: 1.2.6.0; revision must be 0)")
     parser.add_argument("--identity-name", default=None, help="Reserved Partner Center Package/Identity/Name")
     parser.add_argument("--publisher", default=None, help="Reserved Partner Center Publisher CN=...")
     parser.add_argument("--publisher-display-name", default=None, help="Partner Center PublisherDisplayName")

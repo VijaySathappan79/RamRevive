@@ -524,3 +524,97 @@ def test_silent_notifications_and_non_intrusive_tray(tmp_path: Path) -> None:
         assert win.inline_toast.text() == "Settings saved"
         win._quit_application()
         app.processEvents()
+
+
+def test_spotify_pitch_black_theme_and_zero_stray_popup_windows(tmp_path: Path) -> None:
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QWidget
+    from ui.styles import DARK_PALETTE, get_palette
+
+    assert DARK_PALETTE["bg_window"] == "#000000"
+    assert DARK_PALETTE["bg_card"] == "#121212"
+    assert DARK_PALETTE["bg_sidebar"] != DARK_PALETTE["bg_window"]
+    assert DARK_PALETTE["bg_card"] != DARK_PALETTE["bg_window"]
+    assert DARK_PALETTE["bg_card_alt"] != DARK_PALETTE["bg_card"]
+    custom_pal = get_palette("dark", accent_override="#1DB954")
+    assert custom_pal["accent"] == "#1DB954"
+
+    shutil.copy(Path("d:/RamRevive/config.json"), tmp_path / "config.json")
+    (tmp_path / "assets").mkdir(exist_ok=True)
+    shutil.copy(Path("d:/RamRevive/assets/icon.ico"), tmp_path / "assets" / "icon.ico")
+
+    stray_shows: list[str] = []
+
+    class StrayWatcher(QObject):
+        def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
+            if ev.type() == QEvent.Type.Show and isinstance(obj, QWidget):
+                if obj.isWindow() and type(obj).__name__ != "RamReviveMainWindow":
+                    stray_shows.append(type(obj).__name__)
+            return False
+
+    app = QApplication.instance() or QApplication([])
+    watcher = StrayWatcher()
+    app.installEventFilter(watcher)
+    sample_proc = {
+        "pid": 4010,
+        "ppid": 1000,
+        "name": "spotify.exe",
+        "app_name": "Spotify",
+        "publisher": "Spotify AB",
+        "ram_mb": 320.0,
+        "private_mb": 260.0,
+        "cpu": 1.0,
+        "status": "running",
+        "exe": r"C:\Windows\System32\notepad.exe",
+        "create_time": 100.0,
+        "threads": 8,
+        "handles": 120,
+        "has_window": True,
+        "is_startup": False,
+        "classification": "User Application",
+        "category": "User Application",
+        "protected": False,
+        "safe_for_trim": True,
+        "safe_for_close": True,
+        "safe_for_bulk_close": True,
+        "safety_label": "Eligible (User App)",
+        "safety_reason": "Eligible",
+        "access_denied": False,
+    }
+    bg_proc = {
+        **sample_proc,
+        "pid": 4011,
+        "name": "helper.exe",
+        "app_name": "Background Helper",
+        "has_window": False,
+        "classification": "Background User Application",
+        "category": "Background User Application",
+    }
+    try:
+        with (
+            patch("ui.dashboard.get_memory_stats", return_value={
+                "total": 16 * 1024 ** 3, "available": 8 * 1024 ** 3, "used": 8 * 1024 ** 3,
+                "free": 8 * 1024 ** 3, "percent": 50.0, "cached": 1024 ** 3,
+                "commit_used": 9 * 1024 ** 3, "commit_limit": 20 * 1024 ** 3, "commit_percent": 45.0,
+                "swap_total": 4 * 1024 ** 3, "swap_used": 1024 ** 3, "swap_percent": 25.0,
+                "cpu": 5.0, "process_count": 2, "uptime_seconds": 3600, "timestamp": 1.0,
+            }),
+            patch("ui.dashboard.RamReviveMainWindow._refresh_processes_async"),
+        ):
+            win = RamReviveMainWindow(base_dir=tmp_path)
+            win.show()
+            win._update_process_caches({"processes": [sample_proc, bg_proc], "total_count": 2, "access_denied_count": 0})
+            win._switch_page(1)
+            app.processEvents()
+            win._switch_page(2)
+            app.processEvents()
+            win._render_background_views()
+            app.processEvents()
+            win._switch_page(1)
+            win._render_applications_list()
+            app.processEvents()
+            assert stray_shows == []
+            win._quit_application()
+            app.processEvents()
+    finally:
+        app.removeEventFilter(watcher)

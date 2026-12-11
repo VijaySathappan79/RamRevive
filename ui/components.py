@@ -365,6 +365,7 @@ class FluentToggle(QCheckBox):
     def __init__(self, theme: str = "dark", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._theme = theme
+        self._accent: str | None = None
         self._knob_pos = 0.0
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(42, 22)
@@ -382,8 +383,10 @@ class FluentToggle(QCheckBox):
 
     knobPos = Property(float, _get_knob_pos, _set_knob_pos)
 
-    def set_theme(self, theme: str) -> None:
+    def set_theme(self, theme: str, accent_override: str | None = None) -> None:
         self._theme = theme
+        if accent_override is not None:
+            self._accent = accent_override
         self.update()
 
     def setChecked(self, checked: bool) -> None:
@@ -410,7 +413,7 @@ class FluentToggle(QCheckBox):
         return self.rect().contains(pos)
 
     def paintEvent(self, event: Any) -> None:
-        p = get_palette(self._theme)
+        p = get_palette(self._theme, accent_override=self._accent)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -493,6 +496,7 @@ class UtilizationRing(QWidget):
         self._percent = 0.0
         self._display_percent = 0.0
         self._theme = "dark"
+        self._accent: str | None = None
         self._status_text = "Healthy"
         self.setMinimumSize(172, 172)
         self._anim = QPropertyAnimation(self, b"displayPercent", self)
@@ -508,8 +512,10 @@ class UtilizationRing(QWidget):
 
     displayPercent = Property(float, _get_display_percent, _set_display_percent)
 
-    def set_theme(self, theme: str) -> None:
+    def set_theme(self, theme: str, accent_override: str | None = None) -> None:
         self._theme = theme
+        if accent_override is not None:
+            self._accent = accent_override
         self.update()
 
     def set_value(self, percent: float, status_text: str = "") -> None:
@@ -529,7 +535,7 @@ class UtilizationRing(QWidget):
             self.update()
 
     def paintEvent(self, event: Any) -> None:
-        p = get_palette(self._theme)
+        p = get_palette(self._theme, accent_override=self._accent)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -588,6 +594,7 @@ class LightweightLineChart(QWidget):
         super().__init__(parent)
         self.max_points = max_points
         self._theme = theme
+        self._accent: str | None = None
         specs = series_specs or [
             ("ram", "#00A8FF", False),
             ("commit", "#22D3EE", True),
@@ -603,8 +610,10 @@ class LightweightLineChart(QWidget):
     def wheelEvent(self, event: Any) -> None:
         event.ignore()
 
-    def set_theme(self, theme: str) -> None:
+    def set_theme(self, theme: str, accent_override: str | None = None) -> None:
         self._theme = theme
+        if accent_override is not None:
+            self._accent = accent_override
         self.update()
 
     def append_values(self, **values: float) -> None:
@@ -623,7 +632,7 @@ class LightweightLineChart(QWidget):
         self.update()
 
     def paintEvent(self, event: Any) -> None:
-        p = get_palette(self._theme)
+        p = get_palette(self._theme, accent_override=self._accent)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -769,7 +778,7 @@ class SafeOptimizationDialog(FluentDialog):
         self.self_gc_checkbox.setChecked(True)
         layout.addWidget(self.self_gc_checkbox)
 
-        self.table = QTableWidget(len(self.candidates), 4)
+        self.table = QTableWidget(len(self.candidates), 4, self)
         self.table.setHorizontalHeaderLabels(["Application", "RAM", "Type", "Action"])
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
@@ -825,17 +834,15 @@ class SafeOptimizationDialog(FluentDialog):
             layout.addWidget(os_card, 1)
 
         btn_row = QHBoxLayout()
-        skip_btn = QPushButton("Skip All")
+        skip_btn = QPushButton("Skip All", self)
         skip_btn.clicked.connect(lambda: self._set_all_actions(0))
-        trim_all_btn = QPushButton("Free All")
+        trim_all_btn = QPushButton("Free All", self)
         trim_all_btn.clicked.connect(lambda: self._set_all_actions(1))
-        skip_btn.setVisible(bool(self.candidates))
-        trim_all_btn.setVisible(bool(self.candidates))
 
         cancel_btn = create_icon_button("close", "Cancel", color=p["text_primary"])
         cancel_btn.clicked.connect(self.reject)
 
-        confirm_btn = QPushButton("Run")
+        confirm_btn = QPushButton("Run", self)
         confirm_btn.setObjectName("PrimaryButton")
         confirm_btn.setIcon(make_vector_icon("trim", color="#FFFFFF", size=15))
         confirm_btn.clicked.connect(self.accept)
@@ -846,6 +853,8 @@ class SafeOptimizationDialog(FluentDialog):
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(confirm_btn)
         layout.addLayout(btn_row)
+        skip_btn.setVisible(bool(self.candidates))
+        trim_all_btn.setVisible(bool(self.candidates))
 
     def _set_all_actions(self, idx: int) -> None:
         for c in self._action_combos:
@@ -1029,7 +1038,7 @@ class AppCardWidget(QFrame):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("Card")
+        self.setObjectName("AppCard")
         self.app_group = app_group
         self.setMinimumHeight(78)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -1040,19 +1049,19 @@ class AppCardWidget(QFrame):
         outer.setSpacing(12)
 
         is_protected = bool(app_group.get("protected", False))
-        self.checkbox = QCheckBox()
+        self.checkbox = QCheckBox(self)
         is_bulk_safe = bool(app_group.get("safe_for_bulk_close", False)) and not is_protected
         self.checkbox.setEnabled(is_bulk_safe)
         self.checkbox.setChecked(checked and is_bulk_safe)
-        self.checkbox.setVisible(is_bulk_safe)
         if not is_bulk_safe:
             self.checkbox.setToolTip(str(app_group.get("safety_reason", "Protected")))
         self.checkbox.toggled.connect(
             lambda state: self.selection_changed.emit(str(app_group["group_key"]), state)
         )
         outer.addWidget(self.checkbox)
+        self.checkbox.setVisible(is_bulk_safe)
 
-        icon_lbl = QLabel()
+        icon_lbl = QLabel(self)
         icon_lbl.setFixedSize(34, 34)
         icon_lbl.setPixmap(icon_cache.get_pixmap(app_group.get("exe"), 32))
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1064,14 +1073,14 @@ class AppCardWidget(QFrame):
         title_row = QHBoxLayout()
         title_row.setSpacing(6)
         app_display = str(app_group.get("app_name", app_group.get("process_name", "App")))
-        name_lbl = QLabel(app_display)
+        name_lbl = QLabel(app_display, self)
         name_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
         name_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         name_lbl.setToolTip(app_display)
         title_row.addWidget(name_lbl, 1)
 
         if app_group.get("protected"):
-            shield_lbl = QLabel()
+            shield_lbl = QLabel(self)
             shield_lbl.setPixmap(make_vector_icon("shield", p["success"], 15).pixmap(15, 15))
             shield_lbl.setToolTip("Protected by Safety Engine")
             title_row.addWidget(shield_lbl)
@@ -1083,7 +1092,7 @@ class AppCardWidget(QFrame):
             sub_text = f"{proc_count} {proc_word}  •  {publisher}"
         else:
             sub_text = f"{proc_count} {proc_word}"
-        sub_lbl = QLabel(sub_text)
+        sub_lbl = QLabel(sub_text, self)
         sub_lbl.setObjectName("MutedText")
         sub_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
@@ -1091,16 +1100,16 @@ class AppCardWidget(QFrame):
         info_col.addWidget(sub_lbl)
         outer.addLayout(info_col, 1)
 
-        metrics_wrap = QWidget()
+        metrics_wrap = QWidget(self)
         metrics_wrap.setMinimumWidth(96)
         metrics_col = QVBoxLayout(metrics_wrap)
         metrics_col.setContentsMargins(0, 0, 0, 0)
         metrics_col.setSpacing(2)
         metrics_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        ram_lbl = QLabel(f"{app_group.get('ram_mb', 0.0):,.0f} MB")
+        ram_lbl = QLabel(f"{app_group.get('ram_mb', 0.0):,.0f} MB", metrics_wrap)
         ram_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
         ram_lbl.setMinimumHeight(20)
-        cpu_lbl = QLabel(f"CPU {app_group.get('cpu', 0.0):.1f}%")
+        cpu_lbl = QLabel(f"CPU {app_group.get('cpu', 0.0):.1f}%", metrics_wrap)
         cpu_lbl.setObjectName("MutedText")
         cpu_lbl.setMinimumHeight(18)
         metrics_col.addWidget(ram_lbl, 0, Qt.AlignmentFlag.AlignRight)

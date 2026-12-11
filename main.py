@@ -98,7 +98,7 @@ def build_splash_screen(icon_path: Path):
     width, height = 440, 260
     pixmap = QPixmap(max(1, int(round(width * dpr))), max(1, int(round(height * dpr))))
     pixmap.setDevicePixelRatio(dpr)
-    pixmap.fill(QColor("#080A0E"))
+    pixmap.fill(QColor("#000000"))
 
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -106,13 +106,13 @@ def build_splash_screen(icon_path: Path):
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
 
     grad = QLinearGradient(0, 0, 0, height)
-    grad.setColorAt(0.0, QColor("#0B0E14"))
-    grad.setColorAt(1.0, QColor("#07090D"))
+    grad.setColorAt(0.0, QColor("#121212"))
+    grad.setColorAt(1.0, QColor("#000000"))
     painter.fillRect(0, 0, width, height, grad)
 
     # Top accent bar + subtle frame border
     painter.fillRect(0, 0, width, 3, QColor("#00A8FF"))
-    painter.setPen(QPen(QColor("#232A38"), 1))
+    painter.setPen(QPen(QColor("#242424"), 1))
     painter.drawRect(0, 0, width - 1, height - 1)
 
     if icon_path.exists():
@@ -130,11 +130,11 @@ def build_splash_screen(icon_path: Path):
             )
             painter.drawPixmap(QRectF((width - target_size) / 2.0, 26.0, target_size, target_size), logo, QRectF(logo.rect()))
 
-    painter.setPen(QColor("#F5F7FA"))
+    painter.setPen(QColor("#FFFFFF"))
     painter.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
     painter.drawText(0, 136, width, 34, Qt.AlignmentFlag.AlignCenter, "RamRevive")
 
-    painter.setPen(QColor("#8D99AE"))
+    painter.setPen(QColor("#B3B3B3"))
     painter.setFont(QFont("Segoe UI", 9))
     painter.drawText(
         0,
@@ -172,7 +172,7 @@ def main() -> int:
 
         if not is_msix_packaged():
             try:
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2.4")
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2.6")
             except Exception:
                 pass
     else:

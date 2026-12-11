@@ -1544,7 +1544,15 @@ class RamReviveMainWindow(QMainWindow):
 
         self.set_accent_combo = QComboBox()
         self.set_accent_combo.setMinimumWidth(210)
-        self.set_accent_combo.addItems(["#00A8FF (Electric Blue)", "#00E5FF (Cyan)", "#3B82F6 (Fluent Blue)", "#10B981 (Emerald)"])
+        self.set_accent_combo.addItems(
+            [
+                "#00A8FF (Electric Blue)",
+                "#1DB954 (Spotify Green)",
+                "#00E5FF (Cyan)",
+                "#3B82F6 (Fluent Blue)",
+                "#10B981 (Emerald)",
+            ]
+        )
         cur_acc = str(cfg.get("accent_color", "#00A8FF")).upper()
         for i in range(self.set_accent_combo.count()):
             if self.set_accent_combo.itemText(i).upper().startswith(cur_acc):
@@ -1758,29 +1766,35 @@ class RamReviveMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _ensure_page_built(self, index: int) -> None:
         if 0 <= index < len(self._page_built) and not self._page_built[index]:
-            old_placeholder = self.pages.widget(index)
-            built_widget = self._page_builders[index]()
-            self.pages.removeWidget(old_placeholder)
-            self.pages.insertWidget(index, built_widget)
-            if old_placeholder is not None:
-                old_placeholder.deleteLater()
-            self._page_built[index] = True
+            self.pages.setUpdatesEnabled(False)
+            try:
+                old_placeholder = self.pages.widget(index)
+                built_widget = self._page_builders[index]()
+                if old_placeholder is not None:
+                    old_placeholder.hide()
+                self.pages.removeWidget(old_placeholder)
+                self.pages.insertWidget(index, built_widget)
+                if old_placeholder is not None:
+                    old_placeholder.deleteLater()
+                self._page_built[index] = True
 
-            # Hydrate lazily created page from cached data if already fetched
-            if index == 1 and self._latest_processes:
-                self._render_applications_list()
-            elif index == 2 and self._latest_processes:
-                self._render_background_views()
-            elif index == 3 and self._latest_processes:
-                self._filter_process_table()
-            elif index == 4 and self._latest_analysis is not None:
-                self._render_analysis_tables(self._latest_analysis)
-            elif index == 5 and self._startup_entries:
-                self._render_startup_table()
-            elif index == 6 and self._latest_vm_info is not None:
-                self._on_virtual_memory_loaded(self._latest_vm_info)
-            elif index == 7:
-                self._refresh_history_views()
+                # Hydrate lazily created page from cached data if already fetched
+                if index == 1 and self._latest_processes:
+                    self._render_applications_list()
+                elif index == 2 and self._latest_processes:
+                    self._render_background_views()
+                elif index == 3 and self._latest_processes:
+                    self._filter_process_table()
+                elif index == 4 and self._latest_analysis is not None:
+                    self._render_analysis_tables(self._latest_analysis)
+                elif index == 5 and self._startup_entries:
+                    self._render_startup_table()
+                elif index == 6 and self._latest_vm_info is not None:
+                    self._on_virtual_memory_loaded(self._latest_vm_info)
+                elif index == 7:
+                    self._refresh_history_views()
+            finally:
+                self.pages.setUpdatesEnabled(True)
 
     def _switch_page(self, index: int) -> None:
         self._ensure_page_built(index)
@@ -1840,7 +1854,7 @@ class RamReviveMainWindow(QMainWindow):
                 int(self.winId()), resolve_effective_theme(theme) == "dark"
             )
         self.live_chart.apply_theme(theme)
-        self.util_ring.set_theme(theme)
+        self.util_ring.set_theme(theme, accent_override=accent)
         p = get_palette(theme, accent_override=accent)
         if self._page_built[7]:
             self.hist_plot.set_theme(theme)
@@ -1853,7 +1867,7 @@ class RamReviveMainWindow(QMainWindow):
                 self.set_confirm_chk,
                 self.set_history_chk,
             ):
-                chk.set_theme(theme)
+                chk.set_theme(theme, accent_override=accent)
 
         for btn, icon_name, role in self._themed_buttons:
             px = int(btn.property("icon_px") or 16)
@@ -2249,7 +2263,6 @@ class RamReviveMainWindow(QMainWindow):
             w = item.widget()
             if w is not None:
                 w.hide()
-                w.setParent(None)
                 w.deleteLater()
 
     def _render_applications_list(self) -> None:
@@ -2270,26 +2283,31 @@ class RamReviveMainWindow(QMainWindow):
                     old_w.hide()
                     old_w.deleteLater()
             self.app_table.setRowCount(0)
-            self._clear_layout_widgets(self.app_cards_layout)
-            if not apps:
-                empty = QLabel("No running apps found.")
-                empty.setObjectName("MutedText")
-                self.app_cards_layout.insertWidget(0, empty)
-            else:
-                for idx, grp in enumerate(apps):
-                    card = AppCardWidget(
-                        grp,
-                        self.icon_cache,
-                        show_details_btn=True,
-                        checked=(grp["group_key"] in self._selected_app_keys),
-                        theme=cur_theme,
-                    )
-                    card.selection_changed.connect(self._on_app_selection_changed)
-                    card.analyse_requested.connect(self._analyse_single_app_group)
-                    card.clear_memory_requested.connect(self._clear_memory_single_app)
-                    card.close_requested.connect(self._close_single_app)
-                    card.details_requested.connect(self._inspect_app_group_details)
-                    self.app_cards_layout.insertWidget(idx, card)
+            self.app_cards_container.setUpdatesEnabled(False)
+            try:
+                self._clear_layout_widgets(self.app_cards_layout)
+                if not apps:
+                    empty = QLabel("No running apps found.", self.app_cards_container)
+                    empty.setObjectName("MutedText")
+                    self.app_cards_layout.insertWidget(0, empty)
+                else:
+                    for idx, grp in enumerate(apps):
+                        card = AppCardWidget(
+                            grp,
+                            self.icon_cache,
+                            show_details_btn=True,
+                            checked=(grp["group_key"] in self._selected_app_keys),
+                            theme=cur_theme,
+                            parent=self.app_cards_container,
+                        )
+                        card.selection_changed.connect(self._on_app_selection_changed)
+                        card.analyse_requested.connect(self._analyse_single_app_group)
+                        card.clear_memory_requested.connect(self._clear_memory_single_app)
+                        card.close_requested.connect(self._close_single_app)
+                        card.details_requested.connect(self._inspect_app_group_details)
+                        self.app_cards_layout.insertWidget(idx, card)
+            finally:
+                self.app_cards_container.setUpdatesEnabled(True)
         else:
             self._clear_layout_widgets(self.app_cards_layout)
             self.app_table.setUpdatesEnabled(False)
@@ -2316,7 +2334,7 @@ class RamReviveMainWindow(QMainWindow):
                 self.app_table.setItem(row, 3, cnt_item)
 
                 is_prot = bool(grp.get("protected", False))
-                actions_w = QWidget()
+                actions_w = QWidget(self.app_table)
                 act_l = QHBoxLayout(actions_w)
                 act_l.setContentsMargins(6, 2, 6, 2)
                 act_l.setSpacing(6)
@@ -2543,31 +2561,38 @@ class RamReviveMainWindow(QMainWindow):
         cur_theme = self._active_theme
 
         if self.bg_tabs.currentIndex() == 0:
-            self._clear_layout_widgets(self.bg_cards_layout)
-            card_items = items[:25]
-            if not card_items:
-                empty = QLabel("No matching background apps.")
-                empty.setObjectName("MutedText")
-                self.bg_cards_layout.insertWidget(0, empty)
-            else:
-                for idx, grp in enumerate(card_items):
-                    card = AppCardWidget(
-                        grp,
-                        self.icon_cache,
-                        show_details_btn=True,
-                        checked=(grp["group_key"] in self._selected_bg_keys),
-                        theme=cur_theme,
-                    )
-                    card.selection_changed.connect(self._on_bg_selection_changed)
-                    card.analyse_requested.connect(self._analyse_single_app_group)
-                    card.clear_memory_requested.connect(self._clear_memory_single_app)
-                    card.close_requested.connect(self._close_single_app)
-                    card.details_requested.connect(self._inspect_app_group_details)
-                    self.bg_cards_layout.insertWidget(idx, card)
-                if len(items) > len(card_items):
-                    more_btn = QPushButton(f"View all {len(items)} items in Table")
-                    more_btn.clicked.connect(lambda: self.bg_tabs.setCurrentIndex(1))
-                    self.bg_cards_layout.insertWidget(len(card_items), more_btn)
+            self.bg_cards_container.setUpdatesEnabled(False)
+            try:
+                self._clear_layout_widgets(self.bg_cards_layout)
+                card_items = items[:25]
+                if not card_items:
+                    empty = QLabel("No matching background apps.", self.bg_cards_container)
+                    empty.setObjectName("MutedText")
+                    self.bg_cards_layout.insertWidget(0, empty)
+                else:
+                    for idx, grp in enumerate(card_items):
+                        card = AppCardWidget(
+                            grp,
+                            self.icon_cache,
+                            show_details_btn=True,
+                            checked=(grp["group_key"] in self._selected_bg_keys),
+                            theme=cur_theme,
+                            parent=self.bg_cards_container,
+                        )
+                        card.selection_changed.connect(self._on_bg_selection_changed)
+                        card.analyse_requested.connect(self._analyse_single_app_group)
+                        card.clear_memory_requested.connect(self._clear_memory_single_app)
+                        card.close_requested.connect(self._close_single_app)
+                        card.details_requested.connect(self._inspect_app_group_details)
+                        self.bg_cards_layout.insertWidget(idx, card)
+                    if len(items) > len(card_items):
+                        more_btn = QPushButton(
+                            f"View all {len(items)} items in Table", self.bg_cards_container
+                        )
+                        more_btn.clicked.connect(lambda: self.bg_tabs.setCurrentIndex(1))
+                        self.bg_cards_layout.insertWidget(len(card_items), more_btn)
+            finally:
+                self.bg_cards_container.setUpdatesEnabled(True)
         else:
             self._clear_layout_widgets(self.bg_cards_layout)
             self.bg_table.setUpdatesEnabled(False)

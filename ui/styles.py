@@ -1,4 +1,4 @@
-"""Windows 11-inspired design system: crisp near-black dark mode, light mode, and sizing."""
+"""Windows 11-inspired design system: Spotify-style pitch-black dark mode, light mode, and sizing."""
 
 from __future__ import annotations
 
@@ -12,36 +12,40 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtGui import QPalette
 
 DARK_PALETTE = {
-    "bg_window": "#0D0E12",
-    "bg_sidebar": "#111318",
-    "bg_card": "#171A21",
-    "bg_card_alt": "#1F232C",
-    "bg_input": "#12141A",
-    "border": "#262B36",
-    "border_strong": "#373E4D",
-    "text_primary": "#F8FAFC",
-    "text_secondary": "#CBD5E1",
-    "text_muted": "#94A3B8",
+    "bg_window": "#000000",
+    "bg_sidebar": "#0A0A0A",
+    "bg_surface": "#060606",
+    "bg_card": "#121212",
+    "bg_card_alt": "#1E1E1E",
+    "bg_hover": "#282828",
+    "bg_input": "#121212",
+    "border": "#242424",
+    "border_strong": "#383838",
+    "text_primary": "#FFFFFF",
+    "text_secondary": "#B3B3B3",
+    "text_muted": "#8C8C8C",
     "accent": "#00A8FF",
-    "accent_hover": "#28B8FF",
+    "accent_hover": "#33BAFF",
     "cyan": "#22D3EE",
     "accent_soft": "rgba(0, 168, 255, 0.16)",
-    "success": "#10B981",
-    "success_soft": "rgba(16, 185, 129, 0.16)",
+    "success": "#1DB954",
+    "success_soft": "rgba(29, 185, 84, 0.18)",
     "warning": "#F59E0B",
-    "warning_soft": "rgba(245, 158, 11, 0.16)",
-    "critical": "#EF4444",
-    "critical_soft": "rgba(239, 68, 68, 0.18)",
-    "chart_bg": "#12141A",
-    "chart_grid": "#232834",
-    "table_alt": "#14171D",
+    "warning_soft": "rgba(245, 158, 11, 0.18)",
+    "critical": "#F15E6C",
+    "critical_soft": "rgba(241, 94, 108, 0.18)",
+    "chart_bg": "#0A0A0A",
+    "chart_grid": "#1F1F1F",
+    "table_alt": "#161616",
 }
 
 LIGHT_PALETTE = {
     "bg_window": "#F3F3F3",
     "bg_sidebar": "#EAECEF",
+    "bg_surface": "#EFEFEF",
     "bg_card": "#FFFFFF",
     "bg_card_alt": "#F6F7F9",
+    "bg_hover": "#EBEEF2",
     "bg_input": "#FFFFFF",
     "border": "#E3E6EC",
     "border_strong": "#C7CDD6",
@@ -86,7 +90,11 @@ def get_palette(theme: str, accent_override: str | None = None) -> dict[str, str
     effective = resolve_effective_theme(theme)
     pal = dict(LIGHT_PALETTE if effective == "light" else DARK_PALETTE)
     if accent_override and accent_override.startswith("#") and len(accent_override) in (4, 7):
-        pal["accent"] = accent_override
+        col = QColor(accent_override)
+        if col.isValid():
+            pal["accent"] = accent_override
+            pal["accent_hover"] = (col.darker(115) if effective == "light" else col.lighter(118)).name()
+            pal["accent_soft"] = f"rgba({col.red()}, {col.green()}, {col.blue()}, 0.16)"
     return pal
 
 
@@ -106,8 +114,8 @@ def build_qt_palette(theme: str, accent_override: str | None = None) -> QPalette
     pal.setColor(QPalette.ColorRole.BrightText, QColor("#FFFFFF"))
     pal.setColor(QPalette.ColorRole.Highlight, QColor(p["accent"]))
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
-    pal.setColor(QPalette.ColorRole.Mid, QColor("#4B5563" if resolve_effective_theme(theme) == "dark" else "#94A3B8"))
-    pal.setColor(QPalette.ColorRole.Dark, QColor("#64748B" if resolve_effective_theme(theme) == "dark" else "#64748B"))
+    pal.setColor(QPalette.ColorRole.Mid, QColor("#383838" if resolve_effective_theme(theme) == "dark" else "#94A3B8"))
+    pal.setColor(QPalette.ColorRole.Dark, QColor("#535353" if resolve_effective_theme(theme) == "dark" else "#64748B"))
     pal.setColor(QPalette.ColorRole.Light, QColor(p["border_strong"]))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(p["text_muted"]))
     pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(p["text_muted"]))
@@ -200,13 +208,22 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border-right: 1px solid {p["border"]};
     }}
     QFrame#TopBar {{
-        background-color: transparent;
+        background-color: {p["bg_surface"]};
         border-bottom: 1px solid {p["border"]};
     }}
     QFrame#Card {{
         background-color: {p["bg_card"]};
         border: 1px solid {p["border"]};
         border-radius: 10px;
+    }}
+    QFrame#AppCard {{
+        background-color: {p["bg_card"]};
+        border: 1px solid {p["border"]};
+        border-radius: 10px;
+    }}
+    QFrame#AppCard:hover {{
+        background-color: {p["bg_hover"]};
+        border: 1px solid {p["border_strong"]};
     }}
     QFrame#SettingRow {{
         background-color: transparent;
@@ -317,7 +334,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         text-align: center;
     }}
     QPushButton#NavButton:hover {{
-        background-color: {p["bg_card_alt"]};
+        background-color: {p["bg_card"]};
         color: {p["text_primary"]};
     }}
     QPushButton#NavButton:checked {{
@@ -337,7 +354,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QPushButton:hover {{
         border-color: {p["border_strong"]};
-        background-color: {p["bg_card"]};
+        background-color: {p["bg_hover"]};
     }}
     QPushButton:focus {{
         border-color: {p["accent"]};
@@ -359,7 +376,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QPushButton#IconBtn:hover {{
         border-color: {p["accent"]};
-        background-color: {p["bg_card"]};
+        background-color: {p["bg_hover"]};
     }}
     QPushButton#IconPrimaryBtn {{
         background-color: {p["accent_soft"]};
@@ -491,6 +508,9 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         padding: 6px 12px;
         border-bottom: 1px solid {p["border"]};
     }}
+    QTableWidget::item:hover {{
+        background-color: {p["bg_hover"]};
+    }}
     QTableCornerButton::section {{
         background-color: {p["bg_card_alt"]};
         border: none;
@@ -560,6 +580,9 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border-radius: 4px;
         min-height: 24px;
     }}
+    QScrollBar::handle:vertical:hover {{
+        background: {p["text_muted"]};
+    }}
     QScrollBar:horizontal {{
         background: transparent;
         height: 8px;
@@ -569,6 +592,9 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         background: {p["border_strong"]};
         border-radius: 4px;
         min-width: 24px;
+    }}
+    QScrollBar::handle:horizontal:hover {{
+        background: {p["text_muted"]};
     }}
     QCheckBox {{
         spacing: 8px;
