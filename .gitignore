@@ -18,6 +18,7 @@ coverage.xml
 # PyInstaller & Store Packaging Artifacts
 build/
 dist/
+Release/
 *.spec
 *.msix
 *.msixupload

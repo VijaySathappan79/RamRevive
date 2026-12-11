@@ -37,8 +37,8 @@ def write_version_file(target_path: Path) -> Path:
     """Generate a PyInstaller VSVersionInfo resource file for RamRevive.exe."""
     content = """VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 2, 3, 0),
-    prodvers=(1, 2, 3, 0),
+    filevers=(1, 2, 4, 0),
+    prodvers=(1, 2, 4, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -53,12 +53,12 @@ def write_version_file(target_path: Path) -> Path:
         [
           StringStruct('CompanyName', 'RamRevive'),
           StringStruct('FileDescription', 'RamRevive - Windows Memory Optimizer'),
-          StringStruct('FileVersion', '1.2.3.0'),
+          StringStruct('FileVersion', '1.2.4.0'),
           StringStruct('InternalName', 'RamRevive'),
           StringStruct('LegalCopyright', 'RamRevive Open Source'),
           StringStruct('OriginalFilename', 'RamRevive.exe'),
           StringStruct('ProductName', 'RamRevive'),
-          StringStruct('ProductVersion', '1.2.3.0'),
+          StringStruct('ProductVersion', '1.2.4.0'),
         ]
       )
     ]),

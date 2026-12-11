@@ -617,6 +617,8 @@ def get_exe_metadata(exe_path: str) -> dict[str, str]:
     if not IS_WINDOWS or not exe_path:
         return empty
     key = exe_path.strip().lower()
+    if key.startswith("\\\\"):
+        return empty
     with _EXE_METADATA_LOCK:
         cached = _EXE_METADATA_CACHE.get(key)
         if cached is not None:

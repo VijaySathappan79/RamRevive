@@ -259,6 +259,11 @@ def _render_vector_pixmap(name: str, color: str, size: int, factor: float) -> QP
 _VECTOR_ICON_CACHE: OrderedDict[tuple[str, str, int, float], QIcon] = OrderedDict()
 
 
+def clear_vector_icon_cache() -> None:
+    """Release cached vector QIcons to keep memory minimal after theme changes."""
+    _VECTOR_ICON_CACHE.clear()
+
+
 def make_vector_icon(name: str, color: str = "#F3F4F6", size: int = 20) -> QIcon:
     """Render and cache a crisp HiDPI anti-aliased vector line icon in the requested color."""
     dpr = round(_get_dpr(), 2)
@@ -939,7 +944,7 @@ class OptimizationResultDialog(FluentDialog):
 class IconCache:
     """Bounded LRU cache extracting real Windows executable icons on demand via QFileIconProvider."""
 
-    def __init__(self, max_icons: int = 96) -> None:
+    def __init__(self, max_icons: int = 64) -> None:
         self._max_icons = max(16, int(max_icons))
         self._provider: QFileIconProvider | None = None
         self._cache: OrderedDict[str, QIcon] = OrderedDict()

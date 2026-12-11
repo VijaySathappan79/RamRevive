@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import sys
@@ -73,6 +74,7 @@ from ui.components import (
     SelfDiagnosticsDialog,
     SettingRow,
     UtilizationRing,
+    clear_vector_icon_cache,
     create_icon_button,
     load_crisp_pixmap,
     make_vector_icon,
@@ -80,6 +82,7 @@ from ui.components import (
 from ui.styles import build_qt_palette, get_palette, get_stylesheet, resolve_effective_theme
 
 logger = logging.getLogger("ramrevive.dashboard")
+_DETACHED_WORKERS: list[QThread] = []
 
 
 class MonitorWorker(QThread):
@@ -232,7 +235,7 @@ class RamReviveMainWindow(QMainWindow):
         self.config_manager = ConfigManager(cfg_dest)
         self.db = DatabaseManager(base_dir / "data" / "ramrevive.db")
         self.sys_info = SystemInfoProvider()
-        self.icon_cache = IconCache(max_icons=96)
+        self.icon_cache = IconCache(max_icons=64)
 
         cfg = self.config_manager.config
         self.process_manager = ProcessManager(cfg.get("protected_processes", []))
@@ -1826,6 +1829,7 @@ class RamReviveMainWindow(QMainWindow):
         self, theme: str, accent_override: str | None = None, ui_scale: int = 100
     ) -> None:
         self._active_theme = theme
+        clear_vector_icon_cache()
         accent = accent_override or self.config_manager.config.get("accent_color", "#00A8FF")
         qapp = QApplication.instance()
         if qapp is not None:
@@ -2259,6 +2263,13 @@ class RamReviveMainWindow(QMainWindow):
 
         active_tab = self.app_tabs.currentIndex()
         if active_tab == 0:
+            for old_r in range(self.app_table.rowCount()):
+                old_w = self.app_table.cellWidget(old_r, 4)
+                if old_w is not None:
+                    self.app_table.removeCellWidget(old_r, 4)
+                    old_w.hide()
+                    old_w.deleteLater()
+            self.app_table.setRowCount(0)
             self._clear_layout_widgets(self.app_cards_layout)
             if not apps:
                 empty = QLabel("No running apps found.")
@@ -3652,9 +3663,20 @@ class RamReviveMainWindow(QMainWindow):
         self.stop_monitoring()
         for worker in list(self._active_tasks):
             if worker.isRunning():
-                worker.wait(1500)
+                worker.wait(2500)
+                if worker.isRunning():
+                    # Keep running QThread alive detached until it finishes to prevent Qt abort
+                    worker.setParent(None)
+                    _DETACHED_WORKERS.append(worker)
+                    worker.finished.connect(
+                        lambda w=worker: _DETACHED_WORKERS.remove(w)
+                        if w in _DETACHED_WORKERS
+                        else None
+                    )
         if self.tray_icon:
             self.tray_icon.hide()
         self.icon_cache.clear_cache()
+        clear_vector_icon_cache()
+        gc.collect(0)
         event.accept()
         QApplication.quit()

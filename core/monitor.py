@@ -22,7 +22,7 @@ logger = logging.getLogger("ramrevive.monitor")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "app_name": "RamRevive",
-    "app_version": "1.2.0",
+    "app_version": "1.2.4",
     "theme": "dark",
     "accent_color": "#00A8FF",
     "ui_scale": 100,

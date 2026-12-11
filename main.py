@@ -172,7 +172,7 @@ def main() -> int:
 
         if not is_msix_packaged():
             try:
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2")
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RamRevive.App.1.2.4")
             except Exception:
                 pass
     else:

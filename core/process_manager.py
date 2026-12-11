@@ -321,6 +321,35 @@ class ProcessManager:
                     rss_bytes = int(mem_info.rss)
                     private_bytes = int(getattr(mem_info, "private", 0) or rss_bytes)
 
+                if not include_full_details:
+                    mem_info = proc.info.get("memory_info")
+                    if mem_info is None:
+                        mem_info = cached.memory_info()
+                    rss_bytes = int(mem_info.rss)
+                    private_bytes = int(getattr(mem_info, "private", 0) or rss_bytes)
+                    quick_prot = self.safety.is_core_protected(pid=pid, name=name)
+                    quick_cls = (
+                        "Security Application"
+                        if self.safety.is_security_process(name)
+                        else ("Windows System" if quick_prot else "Background User Application")
+                    )
+                    processes.append(
+                        {
+                            "pid": pid,
+                            "name": name,
+                            "ram_mb": round(rss_bytes / mb, 2),
+                            "private_mb": round(private_bytes / mb, 2),
+                            "cpu": cpu_pct,
+                            "create_time": create_time,
+                            "exe": "",
+                            "category": quick_cls,
+                            "classification": quick_cls,
+                            "protected": quick_prot,
+                            "access_denied": False,
+                        }
+                    )
+                    continue
+
                 meta = get_exe_metadata(exe_path) if exe_path else {}
                 publisher = meta.get("publisher") or ""
                 app_title = _resolve_app_title(name, meta)
@@ -393,30 +422,31 @@ class ProcessManager:
             self._exe_cache.pop(k, None)
             self._denied_exe_cache.discard(k)
 
-        windowed_exes = {
-            p["exe"].lower()
-            for p in processes
-            if p["has_window"] and p["exe"]
-        }
-        for p in processes:
-            if not p["has_window"] and p["exe"] and p["exe"].lower() in windowed_exes:
-                if p["classification"] in ("Background User Application", "Startup Application"):
-                    p["classification"] = "User Application"
-                    p["category"] = "User Application"
-                    a = self.safety.assess(
-                        pid=p["pid"],
-                        name=p["name"],
-                        classification="User Application",
-                        exe_path=p["exe"],
-                        publisher=p["publisher"],
-                        is_service=bool(p["service_names"]),
-                    )
-                    p["protected"] = a.is_protected
-                    p["safe_for_trim"] = a.safe_for_trim
-                    p["safe_for_close"] = a.safe_for_close
-                    p["safe_for_bulk_close"] = a.safe_for_bulk_close
-                    p["safety_label"] = a.safety_label
-                    p["safety_reason"] = a.reason
+        if include_full_details:
+            windowed_exes = {
+                p["exe"].lower()
+                for p in processes
+                if p["has_window"] and p["exe"]
+            }
+            for p in processes:
+                if not p["has_window"] and p["exe"] and p["exe"].lower() in windowed_exes:
+                    if p["classification"] in ("Background User Application", "Startup Application"):
+                        p["classification"] = "User Application"
+                        p["category"] = "User Application"
+                        a = self.safety.assess(
+                            pid=p["pid"],
+                            name=p["name"],
+                            classification="User Application",
+                            exe_path=p["exe"],
+                            publisher=p["publisher"],
+                            is_service=bool(p["service_names"]),
+                        )
+                        p["protected"] = a.is_protected
+                        p["safe_for_trim"] = a.safe_for_trim
+                        p["safe_for_close"] = a.safe_for_close
+                        p["safe_for_bulk_close"] = a.safe_for_bulk_close
+                        p["safety_label"] = a.safety_label
+                        p["safety_reason"] = a.reason
 
         processes.sort(key=lambda p: p["ram_mb"], reverse=True)
         user_apps_count = sum(1 for p in processes if p["classification"] == "User Application")
