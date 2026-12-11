@@ -264,6 +264,7 @@ class ConfigManager:
                     cleaned.append(req)
             validated["protected_processes"] = cleaned
 
+        validated["app_version"] = DEFAULT_CONFIG["app_version"]
         return validated
 
     def save(self, new_config: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 {
   "app_name": "RamRevive",
   "app_version": "1.2.6",
-  "theme": "system",
+  "theme": "dark",
   "accent_color": "#00A8FF",
   "ui_scale": 100,
   "refresh_interval": 2,

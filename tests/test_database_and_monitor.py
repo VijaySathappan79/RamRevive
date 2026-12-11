@@ -114,6 +114,14 @@ def test_database_migration_recovery_retention_and_empty_csv(tmp_path: Path) -> 
     assert defaults["theme"] == "dark"
     assert defaults["ui_scale"] == 100
 
+    # Store upgrade preserves user preferences while syncing running app_version
+    from core.monitor import DEFAULT_CONFIG
+    legacy_path = tmp_path / "legacy_cfg.json"
+    legacy_path.write_text('{"app_version": "1.2.3", "theme": "light"}', encoding="utf-8")
+    upgraded = ConfigManager(legacy_path)
+    assert upgraded.config["theme"] == "light"
+    assert upgraded.config["app_version"] == DEFAULT_CONFIG["app_version"]
+
 
 def test_get_memory_stats_fallback_when_win32_and_swap_unavailable() -> None:
     with (

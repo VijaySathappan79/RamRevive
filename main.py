@@ -219,15 +219,18 @@ def main() -> int:
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             mutex_handle = kernel32.CreateMutexW(None, False, "Local\\RamRevive_SingleInstance_Mutex")
             if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
-                sock = QLocalSocket()
-                sock.connectToServer("RamRevive_SingleInstance_IPC")
-                if sock.waitForConnected(800):
-                    sock.write(b"SHOW")
-                    sock.waitForBytesWritten(500)
-                    sock.disconnectFromServer()
-                    if mutex_handle:
-                        kernel32.CloseHandle(mutex_handle)
-                    return 0
+                deadline = time.monotonic() + 1.2
+                while time.monotonic() < deadline:
+                    sock = QLocalSocket()
+                    sock.connectToServer("RamRevive_SingleInstance_IPC")
+                    if sock.waitForConnected(200):
+                        sock.write(b"SHOW")
+                        sock.waitForBytesWritten(300)
+                        sock.disconnectFromServer()
+                        if mutex_handle:
+                            kernel32.CloseHandle(mutex_handle)
+                        return 0
+                    time.sleep(0.05)
         except Exception:
             pass
 

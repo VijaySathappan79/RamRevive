@@ -1773,7 +1773,10 @@ class RamReviveMainWindow(QMainWindow):
         self.tray_icon.show()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
             self._restore_from_tray()
 
     def _on_tray_message_clicked(self) -> None:
@@ -1781,7 +1784,10 @@ class RamReviveMainWindow(QMainWindow):
         self._switch_page(4)
 
     def _restore_from_tray(self) -> None:
-        self.showNormal()
+        self.setWindowState(
+            (self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
+        )
+        self.show()
         self.activateWindow()
         self.raise_()
 
@@ -1946,6 +1952,8 @@ class RamReviveMainWindow(QMainWindow):
                 self.run_analysis_action()
             elif dlg.requested_action == "clear":
                 self._alert_history.clear()
+                if self._active_pressure_state == "normal":
+                    self.notif_btn.setToolTip("No active alerts")
                 self._show_inline_feedback("Alert history cleared.", "info")
 
     def refresh_all_live(self) -> None:
@@ -2033,6 +2041,8 @@ class RamReviveMainWindow(QMainWindow):
     # Dashboard Updates
     # ------------------------------------------------------------------
     def _on_stats_received(self, stats: dict[str, Any]) -> None:
+        if self._is_closing:
+            return
         self._latest_stats = stats
         self_info = stats.get("_self") or get_self_resource_usage()
         self._latest_self_stats = self_info
@@ -2191,6 +2201,8 @@ class RamReviveMainWindow(QMainWindow):
         self.dash_alert_banner.style().polish(self.dash_alert_banner)
 
     def _on_background_leak_detected(self, proc_name: str, growth_mb: float) -> None:
+        if self._is_closing:
+            return
         self._dispatch_alert(
             f"leak:{proc_name.lower()}",
             "warning",
@@ -3757,7 +3769,10 @@ class RamReviveMainWindow(QMainWindow):
 
         self.set_crit_spin.setValue(int(saved["memory_critical_threshold"]))
         self.set_protected_edit.setPlainText("\n".join(saved["protected_processes"]))
-        self._show_inline_feedback("Settings saved and applied.", "success")
+        if not ok_startup and saved["launch_on_startup"]:
+            self._show_inline_feedback(msg_startup, "info", 5000)
+        else:
+            self._show_inline_feedback("Settings saved and applied.", "success")
 
     def _reset_preferences(self) -> None:
         confirm = QMessageBox.question(
