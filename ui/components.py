@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QFileInfo, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import Property, QEasingCurve, QFileInfo, QPointF, QPropertyAnimation, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -294,7 +294,7 @@ def create_icon_button(
 
 
 class MetricCard(QFrame):
-    """Windows 11-inspired rounded KPI card with automatic non-clipping sizing."""
+    """Windows 11 Fluent KPI card with clean hierarchy and non-clipping sizing."""
 
     def __init__(
         self,
@@ -307,16 +307,16 @@ class MetricCard(QFrame):
         super().__init__(parent)
         self.setObjectName("Card")
         self.setMinimumWidth(0)
-        self.setMinimumHeight(112)
+        self.setMinimumHeight(102)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         if tooltip:
             self.setToolTip(tooltip)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(4)
 
-        self.title_label = QLabel(title.upper())
+        self.title_label = QLabel(title)
         self.title_label.setObjectName("CardTitle")
         self.title_label.setMinimumHeight(16)
 
@@ -351,26 +351,85 @@ class MetricCard(QFrame):
             self.progress.setVisible(False)
 
 
+class SettingRow(QFrame):
+    """Windows 11 Settings style horizontal row: label/description on left, control on right."""
+
+    def __init__(
+        self,
+        title: str,
+        description: str = "",
+        control: QWidget | None = None,
+        is_last: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("SettingRow")
+        self.setProperty("last", "true" if is_last else "false")
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(18, 12, 18, 12)
+        layout.setSpacing(16)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+
+        t_lbl = QLabel(title)
+        t_lbl.setStyleSheet("font-weight: 600;")
+        text_col.addWidget(t_lbl)
+        if description:
+            d_lbl = QLabel(description)
+            d_lbl.setObjectName("MutedText")
+            d_lbl.setWordWrap(True)
+            text_col.addWidget(d_lbl)
+
+        layout.addLayout(text_col, 1)
+        if control is not None:
+            layout.addWidget(control, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+
 class UtilizationRing(QWidget):
-    """Smooth custom-painted circular RAM utilization gauge with pixel-scaled text."""
+    """Smooth Fluent-animated circular RAM utilization gauge with crisp pixel-scaled text."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._percent = 0.0
+        self._display_percent = 0.0
         self._theme = "dark"
-        self._status_text = "Normal"
+        self._status_text = "Healthy"
         self.setMinimumSize(172, 172)
+        self._anim = QPropertyAnimation(self, b"displayPercent", self)
+        self._anim.setDuration(180)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def _get_display_percent(self) -> float:
+        return self._display_percent
+
+    def _set_display_percent(self, val: float) -> None:
+        self._display_percent = float(val)
+        self.update()
+
+    displayPercent = Property(float, _get_display_percent, _set_display_percent)
 
     def set_theme(self, theme: str) -> None:
         self._theme = theme
         self.update()
 
     def set_value(self, percent: float, status_text: str = "") -> None:
-        self._percent = max(0.0, min(100.0, float(percent)))
+        target = max(0.0, min(100.0, float(percent)))
+        self._percent = target
         self._status_text = status_text or (
-            "High" if self._percent >= 90 else "Elevated" if self._percent >= 80 else "Healthy"
+            "High" if target >= 90 else "Elevated" if target >= 80 else "Healthy"
         )
-        self.update()
+        if self.isVisible() and abs(target - self._display_percent) >= 0.4:
+            self._anim.stop()
+            self._anim.setStartValue(self._display_percent)
+            self._anim.setEndValue(target)
+            self._anim.start()
+        else:
+            self._anim.stop()
+            self._display_percent = target
+            self.update()
 
     def paintEvent(self, event: Any) -> None:
         p = get_palette(self._theme)
@@ -385,32 +444,33 @@ class UtilizationRing(QWidget):
             size,
         )
 
-        track_pen = QPen(QColor(p["border_strong"]), 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        track_pen = QPen(QColor(p["border_strong"]), 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(track_pen)
         painter.drawArc(rect, 0, 360 * 16)
 
-        if self._percent >= 90:
+        val = self._display_percent
+        if val >= 90:
             arc_color = QColor(p["critical"])
-        elif self._percent >= 80:
+        elif val >= 80:
             arc_color = QColor(p["warning"])
         else:
             arc_color = QColor(p["accent"])
 
-        arc_pen = QPen(arc_color, 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        arc_pen = QPen(arc_color, 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(arc_pen)
-        span_angle = -int((self._percent / 100.0) * 360 * 16)
+        span_angle = -int((val / 100.0) * 360 * 16)
         painter.drawArc(rect, 90 * 16, span_angle)
 
         painter.setPen(QColor(p["text_primary"]))
-        val_font = QFont("Segoe UI")
-        val_font.setBold(True)
+        val_font = QFont("Segoe UI Variable")
+        val_font.setWeight(QFont.Weight.DemiBold)
         val_font.setPixelSize(max(18, int(size * 0.175)))
         painter.setFont(val_font)
         val_rect = QRectF(rect.x() + 14, rect.y() + size * 0.25, size - 28, size * 0.34)
         painter.drawText(val_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, f"{self._percent:.1f}%")
 
-        painter.setPen(QColor(p["text_secondary"]))
-        sub_font = QFont("Segoe UI")
+        painter.setPen(QColor(p["text_muted"]))
+        sub_font = QFont("Segoe UI Variable")
         sub_font.setWeight(QFont.Weight.DemiBold)
         sub_font.setPixelSize(max(11, int(size * 0.085)))
         painter.setFont(sub_font)
@@ -541,8 +601,8 @@ class LivePerformanceChart(QFrame):
         layout.setSpacing(6)
 
         header = QHBoxLayout()
-        title = QLabel("LIVE ACTIVITY")
-        title.setObjectName("CardTitle")
+        title = QLabel("Live Activity")
+        title.setObjectName("SectionTitle")
         self.legend_label = QLabel(
             "<span style='color:#00A8FF'>●</span> RAM &nbsp;&nbsp; "
             "<span style='color:#22D3EE'>●</span> Commit &nbsp;&nbsp; "

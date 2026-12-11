@@ -12,55 +12,55 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtGui import QPalette
 
 DARK_PALETTE = {
-    "bg_window": "#050608",
-    "bg_sidebar": "#0A0C10",
-    "bg_card": "#11141B",
-    "bg_card_alt": "#181D27",
-    "bg_input": "#090B0F",
-    "border": "#272E3D",
-    "border_strong": "#3B4559",
-    "text_primary": "#FFFFFF",
+    "bg_window": "#0D0E12",
+    "bg_sidebar": "#111318",
+    "bg_card": "#171A21",
+    "bg_card_alt": "#1F232C",
+    "bg_input": "#12141A",
+    "border": "#262B36",
+    "border_strong": "#373E4D",
+    "text_primary": "#F8FAFC",
     "text_secondary": "#CBD5E1",
     "text_muted": "#94A3B8",
     "accent": "#00A8FF",
-    "accent_hover": "#1CB5FF",
+    "accent_hover": "#28B8FF",
     "cyan": "#22D3EE",
-    "accent_soft": "rgba(0, 168, 255, 0.18)",
+    "accent_soft": "rgba(0, 168, 255, 0.16)",
     "success": "#10B981",
-    "success_soft": "rgba(16, 185, 129, 0.18)",
+    "success_soft": "rgba(16, 185, 129, 0.16)",
     "warning": "#F59E0B",
-    "warning_soft": "rgba(245, 158, 11, 0.18)",
+    "warning_soft": "rgba(245, 158, 11, 0.16)",
     "critical": "#EF4444",
-    "critical_soft": "rgba(239, 68, 68, 0.20)",
-    "chart_bg": "#0A0C10",
-    "chart_grid": "#232A38",
-    "table_alt": "#0D1016",
+    "critical_soft": "rgba(239, 68, 68, 0.18)",
+    "chart_bg": "#12141A",
+    "chart_grid": "#232834",
+    "table_alt": "#14171D",
 }
 
 LIGHT_PALETTE = {
-    "bg_window": "#F1F5F9",
-    "bg_sidebar": "#E6ECF5",
+    "bg_window": "#F3F3F3",
+    "bg_sidebar": "#EAECEF",
     "bg_card": "#FFFFFF",
-    "bg_card_alt": "#F1F5F9",
+    "bg_card_alt": "#F6F7F9",
     "bg_input": "#FFFFFF",
-    "border": "#CBD5E1",
-    "border_strong": "#94A3B8",
-    "text_primary": "#0F172A",
-    "text_secondary": "#334155",
-    "text_muted": "#475569",
-    "accent": "#0078D4",
-    "accent_hover": "#0063B1",
+    "border": "#E3E6EC",
+    "border_strong": "#C7CDD6",
+    "text_primary": "#1A1D21",
+    "text_secondary": "#4B5563",
+    "text_muted": "#6B7280",
+    "accent": "#0067C0",
+    "accent_hover": "#005A9E",
     "cyan": "#0891B2",
-    "accent_soft": "rgba(0, 120, 212, 0.14)",
+    "accent_soft": "rgba(0, 103, 192, 0.12)",
     "success": "#059669",
     "success_soft": "rgba(5, 150, 105, 0.14)",
-    "warning": "#D97706",
-    "warning_soft": "rgba(217, 119, 6, 0.14)",
-    "critical": "#DC2626",
-    "critical_soft": "rgba(220, 38, 38, 0.14)",
+    "warning": "#F59E0B",
+    "warning_soft": "rgba(245, 158, 11, 0.16)",
+    "critical": "#C42B1C",
+    "critical_soft": "rgba(196, 43, 28, 0.12)",
     "chart_bg": "#FFFFFF",
-    "chart_grid": "#E2E8F0",
-    "table_alt": "#F8FAFC",
+    "chart_grid": "#E5E7EB",
+    "table_alt": "#F9FAFB",
 }
 
 
@@ -170,18 +170,18 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     down_css = f'image: url("{icons["down"]}"); width: 10px; height: 10px;' if "down" in icons else ""
     scale = ui_scale / 100.0
     base_pt = max(12, round(13 * scale))
-    title_pt = max(17, round(19 * scale))
-    card_val_pt = max(18, round(20 * scale))
+    title_pt = max(18, round(22 * scale))
+    card_val_pt = max(19, round(21 * scale))
     return f"""
     QMainWindow, QDialog {{
         background-color: {p["bg_window"]};
         color: {p["text_primary"]};
-        font-family: "Segoe UI", "Arial", sans-serif;
+        font-family: "Segoe UI Variable", "Segoe UI", "Arial", sans-serif;
         font-size: {base_pt}px;
     }}
     QWidget {{
         color: {p["text_primary"]};
-        font-family: "Segoe UI", "Arial", sans-serif;
+        font-family: "Segoe UI Variable", "Segoe UI", "Arial", sans-serif;
         font-size: {base_pt}px;
         outline: none;
     }}
@@ -200,18 +200,26 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         border-right: 1px solid {p["border"]};
     }}
     QFrame#TopBar {{
-        background-color: {p["bg_sidebar"]};
+        background-color: transparent;
         border-bottom: 1px solid {p["border"]};
     }}
     QFrame#Card {{
         background-color: {p["bg_card"]};
         border: 1px solid {p["border"]};
-        border-radius: 12px;
+        border-radius: 10px;
+    }}
+    QFrame#SettingRow {{
+        background-color: transparent;
+        border: none;
+        border-bottom: 1px solid {p["border"]};
+    }}
+    QFrame#SettingRow[last="true"] {{
+        border-bottom: none;
     }}
     QFrame#AlertBanner {{
         background-color: {p["warning_soft"]};
         border: 1px solid {p["warning"]};
-        border-radius: 10px;
+        border-radius: 8px;
     }}
     QFrame#AlertBanner[severity="critical"] {{
         background-color: {p["critical_soft"]};
@@ -223,12 +231,12 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QLabel#PageTitle {{
         font-size: {title_pt}px;
-        font-weight: 700;
+        font-weight: 600;
         color: {p["text_primary"]};
     }}
     QLabel#PageSubtitle {{
         font-size: 12px;
-        color: {p["text_secondary"]};
+        color: {p["text_muted"]};
     }}
     QLabel#SectionTitle {{
         font-size: 14px;
@@ -236,34 +244,33 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_primary"]};
     }}
     QLabel#CardTitle {{
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.6px;
+        font-size: 12px;
+        font-weight: 600;
         color: {p["text_secondary"]};
     }}
     QLabel#CardValue {{
         font-size: {card_val_pt}px;
-        font-weight: 700;
+        font-weight: 600;
         color: {p["text_primary"]};
     }}
     QLabel#MutedText {{
-        color: {p["text_secondary"]};
+        color: {p["text_muted"]};
         font-size: 12px;
     }}
     QLabel#BadgeProtected {{
         background-color: {p["success_soft"]};
         color: {p["success"]};
         border: 1px solid {p["success"]};
-        border-radius: 9px;
+        border-radius: 6px;
         padding: 4px 10px;
         font-size: 11px;
-        font-weight: 700;
+        font-weight: 600;
     }}
     QLabel#StatusPill {{
-        background-color: {p["bg_card_alt"]};
+        background-color: {p["bg_card"]};
         color: {p["text_secondary"]};
-        border: 1px solid {p["border_strong"]};
-        border-radius: 10px;
+        border: 1px solid {p["border"]};
+        border-radius: 6px;
         padding: 4px 12px;
         font-size: 12px;
         font-weight: 600;
@@ -277,7 +284,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         background-color: {p["accent_soft"]};
         color: {p["text_primary"]};
         border: 1px solid {p["accent"]};
-        border-radius: 8px;
+        border-radius: 6px;
         padding: 4px 10px;
         font-size: 12px;
         font-weight: 600;
@@ -296,15 +303,15 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         background-color: transparent;
         color: {p["text_secondary"]};
         border: none;
-        border-radius: 8px;
-        padding: 9px 12px;
-        min-height: 24px;
+        border-radius: 6px;
+        padding: 8px 12px;
+        min-height: 22px;
         text-align: left;
         font-size: {base_pt}px;
         font-weight: 500;
     }}
     QPushButton#NavButton[collapsed="true"] {{
-        padding: 9px 0px;
+        padding: 8px 0px;
         padding-left: 15px;
         padding-right: 15px;
         text-align: center;
@@ -314,37 +321,37 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["text_primary"]};
     }}
     QPushButton#NavButton:checked {{
-        background-color: {p["accent_soft"]};
+        background-color: {p["bg_card_alt"]};
         color: {p["text_primary"]};
-        font-weight: 700;
+        font-weight: 600;
         border-left: 3px solid {p["accent"]};
     }}
     QPushButton {{
         background-color: {p["bg_card_alt"]};
         color: {p["text_primary"]};
-        border: 1px solid {p["border_strong"]};
-        border-radius: 8px;
+        border: 1px solid {p["border"]};
+        border-radius: 6px;
         padding: 6px 14px;
-        min-height: 22px;
+        min-height: 20px;
         font-weight: 600;
     }}
     QPushButton:hover {{
-        border-color: {p["accent"]};
+        border-color: {p["border_strong"]};
         background-color: {p["bg_card"]};
     }}
     QPushButton:focus {{
-        border-color: {p["cyan"]};
+        border-color: {p["accent"]};
     }}
     QPushButton#IconBtn,
     QPushButton#IconPrimaryBtn,
     QPushButton#IconWarnBtn,
     QPushButton#IconDangerBtn {{
-        min-width: 34px;
-        max-width: 34px;
-        min-height: 34px;
-        max-height: 34px;
+        min-width: 32px;
+        max-width: 32px;
+        min-height: 32px;
+        max-height: 32px;
         padding: 0px;
-        border-radius: 8px;
+        border-radius: 6px;
     }}
     QPushButton#IconBtn {{
         background-color: {p["bg_card_alt"]};
@@ -414,10 +421,11 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     QLineEdit, QSpinBox, QComboBox {{
         background-color: {p["bg_input"]};
         color: {p["text_primary"]};
-        border: 1px solid {p["border_strong"]};
-        border-radius: 8px;
+        border: 1px solid {p["border"]};
+        border-bottom: 1.5px solid {p["border_strong"]};
+        border-radius: 6px;
         padding: 5px 10px;
-        min-height: 24px;
+        min-height: 22px;
     }}
     QSpinBox::up-button, QSpinBox::down-button {{
         subcontrol-origin: border;
@@ -427,11 +435,11 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QSpinBox::up-button {{
         subcontrol-position: top right;
-        border-top-right-radius: 7px;
+        border-top-right-radius: 5px;
     }}
     QSpinBox::down-button {{
         subcontrol-position: bottom right;
-        border-bottom-right-radius: 7px;
+        border-bottom-right-radius: 5px;
     }}
     QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
         background-color: {p["accent_soft"]};
@@ -446,7 +454,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         subcontrol-origin: padding;
         subcontrol-position: top right;
         width: 24px;
-        border-left: 1px solid {p["border"]};
+        border-left: none;
     }}
     QComboBox::down-arrow {{
         {down_css}
@@ -455,31 +463,33 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         background-color: {p["bg_card"]};
         color: {p["text_primary"]};
         border: 1px solid {p["border_strong"]};
-        selection-background-color: {p["accent"]};
-        selection-color: #FFFFFF;
+        selection-background-color: {p["accent_soft"]};
+        selection-color: {p["text_primary"]};
     }}
     QPlainTextEdit {{
         background-color: {p["bg_input"]};
         color: {p["text_primary"]};
-        border: 1px solid {p["border_strong"]};
-        border-radius: 8px;
+        border: 1px solid {p["border"]};
+        border-radius: 6px;
         padding: 8px 10px;
-        min-height: 96px;
+        min-height: 92px;
     }}
     QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
-        border-color: {p["accent"]};
+        border: 1px solid {p["border"]};
+        border-bottom: 2px solid {p["accent"]};
     }}
     QTableWidget {{
         background-color: {p["bg_card"]};
         alternate-background-color: {p["table_alt"]};
         border: 1px solid {p["border"]};
-        border-radius: 10px;
+        border-radius: 8px;
         gridline-color: {p["border"]};
         selection-background-color: {p["accent_soft"]};
         selection-color: {p["text_primary"]};
     }}
     QTableWidget::item {{
-        padding: 6px 10px;
+        padding: 6px 12px;
+        border-bottom: 1px solid {p["border"]};
     }}
     QTableCornerButton::section {{
         background-color: {p["bg_card_alt"]};
@@ -488,46 +498,50 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
     }}
     QHeaderView::section {{
         background-color: {p["bg_card_alt"]};
-        color: {p["text_secondary"]};
+        color: {p["text_muted"]};
         border: none;
         border-bottom: 1px solid {p["border"]};
-        padding: 8px 10px;
-        font-weight: 700;
+        padding: 8px 12px;
+        font-weight: 600;
         font-size: 12px;
     }}
     QTabWidget::pane {{
-        border: 1px solid {p["border"]};
-        border-radius: 10px;
-        background-color: {p["bg_card"]};
-        padding: 8px;
+        border: none;
+        background-color: transparent;
+        padding-top: 8px;
     }}
     QTabBar::tab {{
-        background-color: {p["bg_card_alt"]};
-        color: {p["text_secondary"]};
-        border: 1px solid {p["border"]};
-        border-top-left-radius: 8px;
-        border-top-right-radius: 8px;
-        min-width: 74px;
-        padding: 7px 16px;
+        background-color: transparent;
+        color: {p["text_muted"]};
+        border: none;
+        border-bottom: 2px solid transparent;
+        border-radius: 6px;
+        min-width: 72px;
+        padding: 7px 14px;
         margin-right: 4px;
+        font-weight: 600;
+    }}
+    QTabBar::tab:hover {{
+        background-color: {p["bg_card_alt"]};
+        color: {p["text_primary"]};
     }}
     QTabBar::tab:selected {{
-        background-color: {p["bg_card"]};
+        background-color: transparent;
         color: {p["text_primary"]};
-        border-bottom: 2px solid {p["accent"]};
-        font-weight: 700;
+        border-bottom: 2.5px solid {p["accent"]};
+        font-weight: 600;
     }}
     QProgressBar {{
         background-color: {p["bg_card_alt"]};
         border: none;
-        border-radius: 3px;
-        min-height: 6px;
-        max-height: 6px;
+        border-radius: 2px;
+        min-height: 4px;
+        max-height: 4px;
         text-align: center;
     }}
     QProgressBar::chunk {{
         background-color: {p["accent"]};
-        border-radius: 3px;
+        border-radius: 2px;
     }}
     QScrollArea {{
         border: none;

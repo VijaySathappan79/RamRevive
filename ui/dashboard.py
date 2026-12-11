@@ -48,6 +48,7 @@ from core.optimizer import OptimizationCandidate, OptimizationReport, SafeOptimi
 from core.process_manager import CLASSIFICATIONS, ProcessManager
 from core.system_info import SystemInfoProvider
 from core.windows_api import (
+    apply_windows_titlebar_theme,
     disable_startup_entry,
     enable_startup_entry,
     get_startup_entries,
@@ -69,12 +70,13 @@ from ui.components import (
     ProcessDetailsDialog,
     SafeOptimizationDialog,
     SelfDiagnosticsDialog,
+    SettingRow,
     UtilizationRing,
     create_icon_button,
     load_crisp_pixmap,
     make_vector_icon,
 )
-from ui.styles import build_qt_palette, get_palette, get_stylesheet
+from ui.styles import build_qt_palette, get_palette, get_stylesheet, resolve_effective_theme
 
 logger = logging.getLogger("ramrevive.dashboard")
 
@@ -259,6 +261,7 @@ class RamReviveMainWindow(QMainWindow):
         self._active_alert_text: str = "No active memory alerts."
         self._really_quit = False
         self._is_closing = False
+        self._active_theme: str = str(self.config_manager.config.get("theme", "dark"))
         self._last_proc_refresh_mono: float = 0.0
         self._last_startup_refresh_mono: float = 0.0
         self._last_vm_refresh_mono: float = 0.0
@@ -662,13 +665,13 @@ class RamReviveMainWindow(QMainWindow):
 
         gauge_card = QFrame()
         gauge_card.setObjectName("Card")
-        gauge_card.setMinimumWidth(245)
+        gauge_card.setMinimumWidth(248)
         gauge_card.setMaximumWidth(285)
         g_layout = QVBoxLayout(gauge_card)
-        g_layout.setContentsMargins(14, 12, 14, 12)
+        g_layout.setContentsMargins(16, 14, 16, 14)
         g_layout.setSpacing(6)
-        g_title = QLabel("RAM USAGE")
-        g_title.setObjectName("CardTitle")
+        g_title = QLabel("RAM Usage")
+        g_title.setObjectName("SectionTitle")
         self.util_ring = UtilizationRing()
         self.cache_summary_label = QLabel("Cached: -- GB")
         self.cache_summary_label.setObjectName("MutedText")
@@ -695,10 +698,10 @@ class RamReviveMainWindow(QMainWindow):
         top_card = QFrame()
         top_card.setObjectName("Card")
         t_layout = QVBoxLayout(top_card)
-        t_layout.setContentsMargins(14, 12, 14, 12)
+        t_layout.setContentsMargins(16, 14, 16, 14)
         t_hdr = QHBoxLayout()
-        t_title = QLabel("TOP APPS")
-        t_title.setObjectName("CardTitle")
+        t_title = QLabel("Top Apps")
+        t_title.setObjectName("SectionTitle")
         view_apps_btn = create_icon_button("apps", "Open Applications", color=p_init["text_secondary"], icon_size=15)
         self._themed_buttons.append((view_apps_btn, "apps", "text_secondary"))
         view_apps_btn.clicked.connect(lambda: self._switch_page(1))
@@ -735,10 +738,10 @@ class RamReviveMainWindow(QMainWindow):
         hw_card.setMinimumWidth(265)
         hw_card.setMaximumWidth(320)
         hw_layout = QVBoxLayout(hw_card)
-        hw_layout.setContentsMargins(14, 12, 14, 12)
+        hw_layout.setContentsMargins(16, 14, 16, 14)
         hw_hdr = QHBoxLayout()
-        hw_title = QLabel("SYSTEM")
-        hw_title.setObjectName("CardTitle")
+        hw_title = QLabel("System")
+        hw_title.setObjectName("SectionTitle")
         self.self_diag_btn = create_icon_button(
             "analysis", "RamRevive Self-Diagnostics", color=p_init["text_secondary"], icon_size=15
         )
@@ -752,8 +755,8 @@ class RamReviveMainWindow(QMainWindow):
         self.hw_label.setObjectName("MutedText")
         self.hw_label.setWordWrap(True)
 
-        self_title = QLabel("RAMREVIVE SELF-USAGE")
-        self_title.setObjectName("CardTitle")
+        self_title = QLabel("App Resource Usage")
+        self_title.setObjectName("SectionTitle")
         self.self_usage_label = QLabel("RAM: -- MB  •  CPU: --%")
         self.self_usage_label.setObjectName("MutedText")
         self.self_usage_label.setWordWrap(True)
@@ -1122,8 +1125,8 @@ class RamReviveMainWindow(QMainWindow):
         hdr.addWidget(run_btn)
         layout.addLayout(hdr)
 
-        findings_lbl = QLabel("FINDINGS")
-        findings_lbl.setObjectName("CardTitle")
+        findings_lbl = QLabel("Findings")
+        findings_lbl.setObjectName("SectionTitle")
         layout.addWidget(findings_lbl)
 
         self.findings_table = QTableWidget(0, 5)
@@ -1145,8 +1148,8 @@ class RamReviveMainWindow(QMainWindow):
         hv.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.findings_table, 1)
 
-        cand_lbl = QLabel("HIGH IMPACT PROCESSES")
-        cand_lbl.setObjectName("CardTitle")
+        cand_lbl = QLabel("High-Impact Processes")
+        cand_lbl.setObjectName("SectionTitle")
         layout.addWidget(cand_lbl)
 
         self.scored_table = QTableWidget(0, 5)
@@ -1505,34 +1508,37 @@ class RamReviveMainWindow(QMainWindow):
         return page
 
     # ------------------------------------------------------------------
-    # Page 8: Settings (5 Logical Sections)
+    # Page 8: Settings (Windows 11 Settings Card Hierarchy)
     # ------------------------------------------------------------------
     def _build_settings_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setSpacing(14)
 
         cfg = self.config_manager.config
         p_init = get_palette(cfg.get("theme", "dark"))
 
+        def _make_section_header(text: str) -> QLabel:
+            lbl = QLabel(text)
+            lbl.setObjectName("SectionTitle")
+            return lbl
+
         # 1. Appearance Section
+        layout.addWidget(_make_section_header("Appearance"))
         app_card = QFrame()
         app_card.setObjectName("Card")
-        app_form = QFormLayout(app_card)
-        app_form.setContentsMargins(18, 14, 18, 14)
-        app_form.setSpacing(10)
-        app_hdr = QLabel("APPEARANCE")
-        app_hdr.setObjectName("CardTitle")
-        app_form.addRow(app_hdr)
+        app_l = QVBoxLayout(app_card)
+        app_l.setContentsMargins(0, 0, 0, 0)
+        app_l.setSpacing(0)
 
         self.set_theme_combo = QComboBox()
-        self.set_theme_combo.setMaximumWidth(260)
+        self.set_theme_combo.setMinimumWidth(180)
         self.set_theme_combo.addItems(["dark", "light", "system"])
         self.set_theme_combo.setCurrentText(cfg.get("theme", "dark"))
 
         self.set_accent_combo = QComboBox()
-        self.set_accent_combo.setMaximumWidth(260)
+        self.set_accent_combo.setMinimumWidth(210)
         self.set_accent_combo.addItems(["#00A8FF (Electric Blue)", "#00E5FF (Cyan)", "#3B82F6 (Fluent Blue)", "#10B981 (Emerald)"])
         cur_acc = str(cfg.get("accent_color", "#00A8FF")).upper()
         for i in range(self.set_accent_combo.count()):
@@ -1541,109 +1547,113 @@ class RamReviveMainWindow(QMainWindow):
                 break
 
         self.set_scale_spin = QSpinBox()
-        self.set_scale_spin.setMaximumWidth(140)
+        self.set_scale_spin.setMinimumWidth(110)
         self.set_scale_spin.setRange(90, 125)
         self.set_scale_spin.setValue(int(cfg.get("ui_scale", 100)))
         self.set_scale_spin.setSuffix(" %")
 
-        app_form.addRow("Theme:", self.set_theme_combo)
-        app_form.addRow("Accent:", self.set_accent_combo)
-        app_form.addRow("UI Scale:", self.set_scale_spin)
+        app_l.addWidget(SettingRow("App theme", "Choose dark, light, or follow Windows mode", self.set_theme_combo))
+        app_l.addWidget(SettingRow("Accent color", "Primary highlight across gauges, tabs, and actions", self.set_accent_combo))
+        app_l.addWidget(SettingRow("Text & interface scale", "Adjust font and control sizing (90% – 125%)", self.set_scale_spin, is_last=True))
         layout.addWidget(app_card)
 
         # 2. Monitoring Section
+        layout.addWidget(_make_section_header("Monitoring"))
         mon_card = QFrame()
         mon_card.setObjectName("Card")
-        mon_form = QFormLayout(mon_card)
-        mon_form.setContentsMargins(18, 14, 18, 14)
-        mon_form.setSpacing(10)
-        mon_hdr = QLabel("MONITORING")
-        mon_hdr.setObjectName("CardTitle")
-        mon_form.addRow(mon_hdr)
+        mon_l = QVBoxLayout(mon_card)
+        mon_l.setContentsMargins(0, 0, 0, 0)
+        mon_l.setSpacing(0)
 
         self.set_interval_spin = QSpinBox()
-        self.set_interval_spin.setMaximumWidth(140)
+        self.set_interval_spin.setMinimumWidth(110)
         self.set_interval_spin.setRange(1, 30)
         self.set_interval_spin.setValue(int(cfg.get("refresh_interval", 2)))
         self.set_interval_spin.setSuffix(" sec")
 
         self.set_warn_spin = QSpinBox()
-        self.set_warn_spin.setMaximumWidth(140)
+        self.set_warn_spin.setMinimumWidth(110)
         self.set_warn_spin.setRange(50, 95)
         self.set_warn_spin.setValue(int(cfg.get("memory_warning_threshold", 80)))
         self.set_warn_spin.setSuffix(" %")
 
         self.set_crit_spin = QSpinBox()
-        self.set_crit_spin.setMaximumWidth(140)
+        self.set_crit_spin.setMinimumWidth(110)
         self.set_crit_spin.setRange(60, 99)
         self.set_crit_spin.setValue(int(cfg.get("memory_critical_threshold", 90)))
         self.set_crit_spin.setSuffix(" %")
 
-        self.set_auto_mon_chk = QCheckBox("Start monitoring on launch")
+        self.set_auto_mon_chk = QCheckBox()
         self.set_auto_mon_chk.setChecked(bool(cfg.get("auto_monitoring", True)))
 
-        self.set_notif_chk = QCheckBox("Show tray alerts when threshold exceeded")
+        self.set_notif_chk = QCheckBox()
         self.set_notif_chk.setChecked(bool(cfg.get("enable_notifications", False)))
 
-        self.set_tray_chk = QCheckBox("Minimize to tray on close")
+        self.set_tray_chk = QCheckBox()
         self.set_tray_chk.setChecked(bool(cfg.get("minimize_to_tray", False)))
 
-        self.set_startup_chk = QCheckBox("Launch on Windows sign-in")
+        self.set_startup_chk = QCheckBox()
         self.set_startup_chk.setChecked(bool(cfg.get("launch_on_startup", False)))
 
-        mon_form.addRow("Refresh:", self.set_interval_spin)
-        mon_form.addRow("Warning:", self.set_warn_spin)
-        mon_form.addRow("Critical:", self.set_crit_spin)
-        mon_form.addRow("", self.set_auto_mon_chk)
-        mon_form.addRow("", self.set_notif_chk)
-        mon_form.addRow("", self.set_tray_chk)
-        mon_form.addRow("", self.set_startup_chk)
+        mon_l.addWidget(SettingRow("Refresh interval", "How often live RAM and CPU stats update", self.set_interval_spin))
+        mon_l.addWidget(SettingRow("Warning threshold", "Highlight elevated memory usage in dashboard", self.set_warn_spin))
+        mon_l.addWidget(SettingRow("Critical threshold", "Flag sustained high memory pressure alerts", self.set_crit_spin))
+        mon_l.addWidget(SettingRow("Start monitoring on launch", "Begin live telemetry immediately when opened", self.set_auto_mon_chk))
+        mon_l.addWidget(SettingRow("Background tray alerts", "Show a Windows toast when memory exceeds critical while minimized", self.set_notif_chk))
+        mon_l.addWidget(SettingRow("Minimize to system tray", "Keep RamRevive running silently in the tray on window close", self.set_tray_chk))
+        mon_l.addWidget(SettingRow("Launch on Windows sign-in", "Start RamRevive automatically when signing into Windows", self.set_startup_chk, is_last=True))
         layout.addWidget(mon_card)
 
         # 3. Optimization & Safety Section
+        layout.addWidget(_make_section_header("Safety"))
         opt_card = QFrame()
         opt_card.setObjectName("Card")
-        opt_layout = QVBoxLayout(opt_card)
-        opt_layout.setContentsMargins(18, 14, 18, 14)
-        opt_layout.setSpacing(8)
-        opt_hdr = QLabel("SAFETY")
-        opt_hdr.setObjectName("CardTitle")
-        opt_layout.addWidget(opt_hdr)
+        opt_l = QVBoxLayout(opt_card)
+        opt_l.setContentsMargins(0, 0, 0, 0)
+        opt_l.setSpacing(0)
 
-        self.set_confirm_chk = QCheckBox("Confirm before cleaning or closing apps")
+        self.set_confirm_chk = QCheckBox()
         self.set_confirm_chk.setChecked(bool(cfg.get("confirm_before_cleanup", True)))
-        opt_layout.addWidget(self.set_confirm_chk)
+        opt_l.addWidget(SettingRow("Confirm before optimization", "Prompt before trimming memory or closing apps", self.set_confirm_chk))
 
-        prot_lbl = QLabel("Protected apps (one per line):")
-        prot_lbl.setObjectName("MutedText")
-        opt_layout.addWidget(prot_lbl)
-
+        prot_wrap = QWidget()
+        prot_box = QVBoxLayout(prot_wrap)
+        prot_box.setContentsMargins(18, 12, 18, 14)
+        prot_box.setSpacing(6)
+        prot_title = QLabel("Protected processes & apps")
+        prot_title.setStyleSheet("font-weight: 600;")
+        prot_desc = QLabel("Executable names excluded from optimization and close actions (one per line).")
+        prot_desc.setObjectName("MutedText")
         self.set_protected_edit = QPlainTextEdit()
         self.set_protected_edit.setFixedHeight(104)
         self.set_protected_edit.setPlainText("\n".join(cfg.get("protected_processes", [])))
-        opt_layout.addWidget(self.set_protected_edit)
+        prot_box.addWidget(prot_title)
+        prot_box.addWidget(prot_desc)
+        prot_box.addWidget(self.set_protected_edit)
+        opt_l.addWidget(prot_wrap)
         layout.addWidget(opt_card)
 
         # 4. History Section
+        layout.addWidget(_make_section_header("History & Diagnostics"))
         hist_card = QFrame()
         hist_card.setObjectName("Card")
-        hist_form = QFormLayout(hist_card)
-        hist_form.setContentsMargins(18, 14, 18, 14)
-        hist_form.setSpacing(10)
-        hist_hdr = QLabel("HISTORY")
-        hist_hdr.setObjectName("CardTitle")
-        hist_form.addRow(hist_hdr)
+        hist_l = QVBoxLayout(hist_card)
+        hist_l.setContentsMargins(0, 0, 0, 0)
+        hist_l.setSpacing(0)
 
-        self.set_history_chk = QCheckBox("Save performance history")
+        self.set_history_chk = QCheckBox()
         self.set_history_chk.setChecked(bool(cfg.get("enable_history", True)))
 
         self.set_retention_spin = QSpinBox()
-        self.set_retention_spin.setMaximumWidth(140)
+        self.set_retention_spin.setMinimumWidth(110)
         self.set_retention_spin.setRange(7, 365)
         self.set_retention_spin.setValue(int(cfg.get("history_retention_days", 90)))
         self.set_retention_spin.setSuffix(" days")
 
-        hist_btn_row = QHBoxLayout()
+        hist_btns_wrap = QWidget()
+        hist_btn_row = QHBoxLayout(hist_btns_wrap)
+        hist_btn_row.setContentsMargins(0, 0, 0, 0)
+        hist_btn_row.setSpacing(8)
         export_btn = create_icon_button("export", "Export history CSV", color=p_init["text_primary"])
         self._themed_buttons.append((export_btn, "export", "text_primary"))
         export_btn.clicked.connect(lambda: self._export_csv("memory_history"))
@@ -1653,14 +1663,12 @@ class RamReviveMainWindow(QMainWindow):
         )
         self._themed_buttons.append((clear_btn, "trash", "critical"))
         clear_btn.clicked.connect(self._confirm_clear_history)
-
         hist_btn_row.addWidget(export_btn)
         hist_btn_row.addWidget(clear_btn)
-        hist_btn_row.addStretch(1)
 
-        hist_form.addRow("", self.set_history_chk)
-        hist_form.addRow("Keep for:", self.set_retention_spin)
-        hist_form.addRow("Manage:", hist_btn_row)
+        hist_l.addWidget(SettingRow("Save performance history", "Store memory trends, analysis summaries, and optimization logs locally", self.set_history_chk))
+        hist_l.addWidget(SettingRow("Retention period", "Automatically prune samples older than this window", self.set_retention_spin))
+        hist_l.addWidget(SettingRow("Export or clear logs", "Save a CSV report or delete local history", hist_btns_wrap, is_last=True))
         layout.addWidget(hist_card)
 
         # 5. Actions Bar
@@ -1686,7 +1694,7 @@ class RamReviveMainWindow(QMainWindow):
         self._themed_buttons.append((reset_btn, "reset", "text_secondary"))
         reset_btn.clicked.connect(self._reset_preferences)
 
-        save_btn = QPushButton(" Save")
+        save_btn = QPushButton(" Save Changes")
         save_btn.setObjectName("PrimaryButton")
         save_btn.setIcon(make_vector_icon("save", "#FFFFFF", 15))
         save_btn.clicked.connect(self._save_settings)
@@ -1804,14 +1812,27 @@ class RamReviveMainWindow(QMainWindow):
         elif index == 7:
             self._refresh_history_views()
 
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            theme = self.config_manager.config.get("theme", "dark")
+            apply_windows_titlebar_theme(
+                int(self.winId()), resolve_effective_theme(theme) == "dark"
+            )
+
     def _apply_theme(
         self, theme: str, accent_override: str | None = None, ui_scale: int = 100
     ) -> None:
+        self._active_theme = theme
         accent = accent_override or self.config_manager.config.get("accent_color", "#00A8FF")
         qapp = QApplication.instance()
         if qapp is not None:
             qapp.setPalette(build_qt_palette(theme, accent_override=accent))
         self.setStyleSheet(get_stylesheet(theme, accent_override=accent, ui_scale=ui_scale))
+        if sys.platform == "win32" and self.isVisible() and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            apply_windows_titlebar_theme(
+                int(self.winId()), resolve_effective_theme(theme) == "dark"
+            )
         self.live_chart.apply_theme(theme)
         self.util_ring.set_theme(theme)
         p = get_palette(theme, accent_override=accent)
@@ -2221,7 +2242,7 @@ class RamReviveMainWindow(QMainWindow):
         apps = self._get_filtered_user_apps()
         valid_keys = {g["group_key"] for g in apps}
         self._selected_app_keys &= valid_keys
-        cur_theme = self.config_manager.config.get("theme", "dark")
+        cur_theme = self._active_theme
         p = get_palette(cur_theme)
 
         active_tab = self.app_tabs.currentIndex()
@@ -2496,7 +2517,7 @@ class RamReviveMainWindow(QMainWindow):
         items = self._get_filtered_background_items()
         valid_keys = {g["group_key"] for g in items}
         self._selected_bg_keys &= valid_keys
-        cur_theme = self.config_manager.config.get("theme", "dark")
+        cur_theme = self._active_theme
 
         if self.bg_tabs.currentIndex() == 0:
             self._clear_layout_widgets(self.bg_cards_layout)

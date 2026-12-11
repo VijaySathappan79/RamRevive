@@ -1002,3 +1002,36 @@ def open_file_location(file_path: str) -> tuple[bool, str]:
         return True, f"Opened Explorer at {p}"
     except OSError as exc:
         return False, f"Could not open Explorer: {exc}"
+
+
+def apply_windows_titlebar_theme(hwnd: int, dark: bool) -> None:
+    """Apply native Windows 11 DWM dark/light titlebar and rounded corners when supported."""
+    if not IS_WINDOWS or not hwnd:
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        val = ctypes.c_int(1 if dark else 0)
+        # DWMWA_USE_IMMERSIVE_DARK_MODE (20 on Win 11 / Win 10 20H1+, fallback 19)
+        hr = dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd),
+            20,
+            ctypes.byref(val),
+            ctypes.sizeof(val),
+        )
+        if hr != 0:
+            dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd),
+                19,
+                ctypes.byref(val),
+                ctypes.sizeof(val),
+            )
+        # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+        corner_pref = ctypes.c_int(2)
+        dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd),
+            33,
+            ctypes.byref(corner_pref),
+            ctypes.sizeof(corner_pref),
+        )
+    except Exception:
+        pass
