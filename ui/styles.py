@@ -273,6 +273,25 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         color: {p["success"]};
         border: 1px solid {p["success"]};
     }}
+    QLabel#InlineToast {{
+        background-color: {p["accent_soft"]};
+        color: {p["text_primary"]};
+        border: 1px solid {p["accent"]};
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QLabel#InlineToast[kind="success"] {{
+        background-color: {p["success_soft"]};
+        color: {p["success"]};
+        border: 1px solid {p["success"]};
+    }}
+    QLabel#InlineToast[kind="warning"] {{
+        background-color: {p["warning_soft"]};
+        color: {p["warning"]};
+        border: 1px solid {p["warning"]};
+    }}
     QPushButton#NavButton {{
         background-color: transparent;
         color: {p["text_secondary"]};
@@ -460,7 +479,7 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         selection-color: {p["text_primary"]};
     }}
     QTableWidget::item {{
-        padding: 4px 8px;
+        padding: 6px 10px;
     }}
     QTableCornerButton::section {{
         background-color: {p["bg_card_alt"]};
@@ -526,6 +545,16 @@ def get_stylesheet(theme: str, accent_override: str | None = None, ui_scale: int
         background: {p["border_strong"]};
         border-radius: 4px;
         min-height: 24px;
+    }}
+    QScrollBar:horizontal {{
+        background: transparent;
+        height: 8px;
+        margin: 2px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {p["border_strong"]};
+        border-radius: 4px;
+        min-width: 24px;
     }}
     QCheckBox {{
         spacing: 8px;

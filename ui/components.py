@@ -253,12 +253,24 @@ def _render_vector_pixmap(name: str, color: str, size: int, factor: float) -> QP
     return pix
 
 
+_VECTOR_ICON_CACHE: OrderedDict[tuple[str, str, int, float], QIcon] = OrderedDict()
+
+
 def make_vector_icon(name: str, color: str = "#F3F4F6", size: int = 20) -> QIcon:
-    """Render a crisp HiDPI anti-aliased vector line icon in the requested color."""
-    icon = QIcon()
+    """Render and cache a crisp HiDPI anti-aliased vector line icon in the requested color."""
     dpr = round(_get_dpr(), 2)
+    cache_key = (name, color, size, dpr)
+    cached = _VECTOR_ICON_CACHE.get(cache_key)
+    if cached is not None:
+        _VECTOR_ICON_CACHE.move_to_end(cache_key)
+        return cached
+    icon = QIcon()
     for factor in sorted({1.0, 2.0, dpr}):
         icon.addPixmap(_render_vector_pixmap(name, color, size, factor))
+    _VECTOR_ICON_CACHE[cache_key] = icon
+    _VECTOR_ICON_CACHE.move_to_end(cache_key)
+    while len(_VECTOR_ICON_CACHE) > 160:
+        _VECTOR_ICON_CACHE.popitem(last=False)
     return icon
 
 
@@ -603,10 +615,15 @@ class SafeOptimizationDialog(QDialog):
         self.table = QTableWidget(len(self.candidates), 4)
         self.table.setHorizontalHeaderLabels(["Application", "RAM", "Type", "Action"])
         self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setShowGrid(False)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.verticalHeader().setDefaultSectionSize(42)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         hv = self.table.horizontalHeader()
+        hv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -614,10 +631,13 @@ class SafeOptimizationDialog(QDialog):
 
         for row, cand in enumerate(self.candidates):
             self.table.setItem(row, 0, QTableWidgetItem(cand.name))
-            self.table.setItem(row, 1, QTableWidgetItem(f"{cand.ram_mb:,.1f} MB"))
+            ram_item = QTableWidgetItem(f"{cand.ram_mb:,.1f} MB")
+            ram_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.table.setItem(row, 1, ram_item)
             self.table.setItem(row, 2, QTableWidgetItem(cand.category))
 
             combo = QComboBox()
+            combo.setMinimumWidth(132)
             combo.addItems(["Skip", "Free Memory", "Close App"])
             combo.setCurrentIndex(1 if row < 3 else 0)
             self.table.setCellWidget(row, 3, combo)
@@ -719,9 +739,14 @@ class OptimizationResultDialog(QDialog):
         table = QTableWidget(len(report.results), 5)
         table.setHorizontalHeaderLabels(["Action", "Target", "Status", "Before (MB)", "After (MB)"])
         table.setAlternatingRowColors(True)
+        table.setWordWrap(False)
+        table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        table.setShowGrid(False)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.verticalHeader().setVisible(False)
-        table.verticalHeader().setDefaultSectionSize(34)
+        table.verticalHeader().setDefaultSectionSize(38)
         hv = table.horizontalHeader()
+        hv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -739,8 +764,12 @@ class OptimizationResultDialog(QDialog):
             table.setItem(row, 0, QTableWidgetItem(action_labels.get(r.action, r.action)))
             table.setItem(row, 1, QTableWidgetItem(r.process_name))
             table.setItem(row, 2, QTableWidgetItem("Done" if r.success else "Skipped"))
-            table.setItem(row, 3, QTableWidgetItem(f"{r.before_mb:.1f}"))
-            table.setItem(row, 4, QTableWidgetItem(f"{r.after_mb:.1f}"))
+            b_item = QTableWidgetItem(f"{r.before_mb:.1f}")
+            b_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            a_item = QTableWidgetItem(f"{r.after_mb:.1f}")
+            a_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            table.setItem(row, 3, b_item)
+            table.setItem(row, 4, a_item)
 
         layout.addWidget(table, 1)
 
@@ -761,6 +790,7 @@ class IconCache:
         self._provider: QFileIconProvider | None = None
         self._cache: OrderedDict[str, QIcon] = OrderedDict()
         self._pixmap_cache: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
+        self._missing_paths: set[str] = set()
         self._fallback_icon: QIcon | None = None
 
     def size(self) -> int:
@@ -769,6 +799,7 @@ class IconCache:
     def clear_cache(self) -> None:
         self._cache.clear()
         self._pixmap_cache.clear()
+        self._missing_paths.clear()
 
     def get_icon(self, exe_path: str | None) -> QIcon:
         path = (exe_path or "").strip()
@@ -777,18 +808,21 @@ class IconCache:
             self._cache.move_to_end(key)
             return self._cache[key]
 
-        if path and Path(path).exists():
-            if self._provider is None:
-                self._provider = QFileIconProvider()
-            icon = self._provider.icon(QFileInfo(path))
-            if not icon.isNull():
-                self._cache[key] = icon
-                self._cache.move_to_end(key)
-                while len(self._cache) > self._max_icons:
-                    evicted_key, _ = self._cache.popitem(last=False)
-                    for pk in [k for k in self._pixmap_cache if k[0].startswith(f"{evicted_key}@")]:
-                        self._pixmap_cache.pop(pk, None)
-                return icon
+        if path and key not in self._missing_paths:
+            if Path(path).exists():
+                if self._provider is None:
+                    self._provider = QFileIconProvider()
+                icon = self._provider.icon(QFileInfo(path))
+                if not icon.isNull():
+                    self._cache[key] = icon
+                    self._cache.move_to_end(key)
+                    while len(self._cache) > self._max_icons:
+                        evicted_key, _ = self._cache.popitem(last=False)
+                        for pk in [k for k in self._pixmap_cache if k[0].startswith(f"{evicted_key}@")]:
+                            self._pixmap_cache.pop(pk, None)
+                    return icon
+            if len(self._missing_paths) < 256:
+                self._missing_paths.add(key)
 
         if self._fallback_icon is None:
             from PySide6.QtWidgets import QApplication
@@ -995,13 +1029,25 @@ class BulkCloseConfirmationDialog(QDialog):
         table = QTableWidget(len(app_groups), 3)
         table.setHorizontalHeaderLabels(["Application", "Processes", "RAM"])
         table.setAlternatingRowColors(True)
+        table.setWordWrap(False)
+        table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        table.setShowGrid(False)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.verticalHeader().setVisible(False)
-        table.verticalHeader().setDefaultSectionSize(34)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.verticalHeader().setDefaultSectionSize(38)
+        bhv = table.horizontalHeader()
+        bhv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        bhv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        bhv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        bhv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         for row, g in enumerate(app_groups):
             table.setItem(row, 0, QTableWidgetItem(str(g.get("app_name", g.get("process_name")))))
-            table.setItem(row, 1, QTableWidgetItem(str(g.get("process_count", 1))))
-            table.setItem(row, 2, QTableWidgetItem(f"{g.get('ram_mb', 0.0):,.0f} MB"))
+            cnt_item = QTableWidgetItem(str(g.get("process_count", 1)))
+            cnt_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            ram_item = QTableWidgetItem(f"{g.get('ram_mb', 0.0):,.0f} MB")
+            ram_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            table.setItem(row, 1, cnt_item)
+            table.setItem(row, 2, ram_item)
         layout.addWidget(table, 1)
 
         note_lbl = QLabel(excluded_note)
@@ -1129,26 +1175,54 @@ class ProcessDetailsDialog(QDialog):
 
         hist_table = QTableWidget(len(trend_rows), 4)
         hist_table.setHorizontalHeaderLabels(["Time", "RAM (MB)", "Private (MB)", "CPU %"])
+        hist_table.setAlternatingRowColors(True)
+        hist_table.setWordWrap(False)
+        hist_table.setShowGrid(False)
+        hist_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         hist_table.verticalHeader().setVisible(False)
-        hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        hist_table.verticalHeader().setDefaultSectionSize(34)
+        hhv = hist_table.horizontalHeader()
+        hhv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hhv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for c in (1, 2, 3):
+            hhv.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         for row, item in enumerate(trend_rows):
             hist_table.setItem(row, 0, QTableWidgetItem(str(item.get("timestamp", ""))))
-            hist_table.setItem(row, 1, QTableWidgetItem(f"{item.get('working_set', 0):.1f}"))
-            hist_table.setItem(row, 2, QTableWidgetItem(f"{item.get('private_bytes', 0):.1f}"))
-            hist_table.setItem(row, 3, QTableWidgetItem(f"{item.get('cpu_percent', 0):.1f}"))
+            for c, val_txt in (
+                (1, f"{item.get('working_set', 0):.1f}"),
+                (2, f"{item.get('private_bytes', 0):.1f}"),
+                (3, f"{item.get('cpu_percent', 0):.1f}%"),
+            ):
+                it = QTableWidgetItem(val_txt)
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                hist_table.setItem(row, c, it)
         tabs.addTab(hist_table, "Memory History")
 
         subs = subprocesses or proc_info.get("subprocesses") or []
         sub_table = QTableWidget(len(subs), 5)
         sub_table.setHorizontalHeaderLabels(["Process", "PID", "RAM (MB)", "Threads", "Handles"])
+        sub_table.setAlternatingRowColors(True)
+        sub_table.setWordWrap(False)
+        sub_table.setShowGrid(False)
+        sub_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         sub_table.verticalHeader().setVisible(False)
-        sub_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        sub_table.verticalHeader().setDefaultSectionSize(34)
+        shv = sub_table.horizontalHeader()
+        shv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        shv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for c in (1, 2, 3, 4):
+            shv.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         for row, sub in enumerate(subs):
             sub_table.setItem(row, 0, QTableWidgetItem(str(sub.get("name", ""))))
-            sub_table.setItem(row, 1, QTableWidgetItem(str(sub.get("pid", ""))))
-            sub_table.setItem(row, 2, QTableWidgetItem(f"{sub.get('ram_mb', 0.0):.1f}"))
-            sub_table.setItem(row, 3, QTableWidgetItem(str(sub.get("threads", 0))))
-            sub_table.setItem(row, 4, QTableWidgetItem(str(sub.get("handles", 0))))
+            for c, val_txt in (
+                (1, str(sub.get("pid", ""))),
+                (2, f"{sub.get('ram_mb', 0.0):.1f}"),
+                (3, str(sub.get("threads", 0))),
+                (4, str(sub.get("handles", 0))),
+            ):
+                it = QTableWidgetItem(val_txt)
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                sub_table.setItem(row, c, it)
         tabs.addTab(sub_table, f"Processes ({len(subs)})")
 
         layout.addWidget(tabs, 1)

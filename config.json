@@ -10,7 +10,7 @@
   "confirm_before_cleanup": true,
   "memory_warning_threshold": 80,
   "memory_critical_threshold": 90,
-  "enable_notifications": true,
+  "enable_notifications": false,
   "enable_history": true,
   "history_retention_days": 90,
   "process_history_retention_days": 30,

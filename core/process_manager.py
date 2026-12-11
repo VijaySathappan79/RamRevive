@@ -12,12 +12,19 @@ from typing import Any
 
 import psutil
 
-from core.safety import CRITICAL_SYSTEM_NAMES, SafetyAssessment, SafetyEngine
+from core.safety import (
+    CORE_SHELL_HOST_NAMES,
+    CRITICAL_SYSTEM_NAMES,
+    USER_MEDIA_AND_ACCESSORY_APPS,
+    SafetyAssessment,
+    SafetyEngine,
+)
 from core.windows_api import (
     get_exe_metadata,
     get_service_pid_map,
     get_startup_entries,
     get_windowed_pids,
+    query_process_image_path,
 )
 
 logger = logging.getLogger("ramrevive.process_manager")
@@ -59,6 +66,9 @@ class ProcessManager:
         self._own_pid = os.getpid()
         self._startup_exe_cache: set[str] = set()
         self._startup_cache_time: float = 0.0
+        self._last_snapshot: dict[str, Any] | None = None
+        self._last_snapshot_time: float = 0.0
+        self._last_snapshot_full: bool = False
 
     def update_protected_list(self, protected_processes: list[str]) -> None:
         self.safety.update_protected_list(protected_processes)
@@ -105,17 +115,33 @@ class ProcessManager:
         if pid <= 4:
             return "Windows System"
 
-        if pid == self._own_pid:
+        if pid == self._own_pid or name_l == "ramrevive.exe":
             return "User Application"
 
         if is_service:
             return "Windows Service"
 
-        if name_l in CRITICAL_SYSTEM_NAMES:
+        if name_l in USER_MEDIA_AND_ACCESSORY_APPS:
+            if has_window:
+                return "User Application"
+            if is_startup:
+                return "Startup Application"
+            return "Background User Application"
+
+        if name_l in CRITICAL_SYSTEM_NAMES or name_l in CORE_SHELL_HOST_NAMES:
             return "Windows System"
 
+        if exe_l and r"\program files\windowsapps" in exe_l:
+            if has_window:
+                return "User Application"
+            if is_startup:
+                return "Startup Application"
+            return "Background User Application"
+
         if exe_l and r"\windows\systemapps" in exe_l:
-            return "Windows System"
+            if name_l in CORE_SHELL_HOST_NAMES or (not has_window and "host" in name_l):
+                return "Windows System"
+            return "User Application" if has_window else "Background User Application"
 
         if exe_l and (
             r"\windows\system32" in exe_l
@@ -145,17 +171,32 @@ class ProcessManager:
         return "Unknown"
 
     def get_process_list(
-        self, include_full_details: bool = True, fast_memory: bool = False
+        self,
+        include_full_details: bool = True,
+        fast_memory: bool = False,
+        min_cache_ttl: float = 0.0,
     ) -> dict[str, Any]:
         """
         Return sorted process list (by working set descending), safety assessments,
         and summary counts.
         """
         with self._lock:
-            return self._get_process_list_locked(
+            now = time.monotonic()
+            if (
+                min_cache_ttl > 0.0
+                and self._last_snapshot is not None
+                and (now - self._last_snapshot_time) <= min_cache_ttl
+                and (not include_full_details or self._last_snapshot_full)
+            ):
+                return self._last_snapshot
+            result = self._get_process_list_locked(
                 include_full_details=include_full_details,
                 fast_memory=fast_memory,
             )
+            self._last_snapshot = result
+            self._last_snapshot_time = time.monotonic()
+            self._last_snapshot_full = include_full_details
+            return result
 
     def _get_process_list_locked(
         self, include_full_details: bool = True, fast_memory: bool = False
@@ -234,8 +275,9 @@ class ProcessManager:
                     try:
                         exe_path = cached.exe() or ""
                     except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
-                        access_denied = True
-                        exe_path = ""
+                        exe_path = query_process_image_path(pid)
+                        if not exe_path:
+                            access_denied = True
 
                     try:
                         num_threads = int(cached.num_threads())
@@ -266,9 +308,12 @@ class ProcessManager:
                             exe_path = cached.exe() or ""
                             self._exe_cache[cache_key] = exe_path
                         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
-                            access_denied = True
-                            exe_path = ""
-                            self._denied_exe_cache.add(cache_key)
+                            exe_path = query_process_image_path(pid)
+                            if exe_path:
+                                self._exe_cache[cache_key] = exe_path
+                            else:
+                                access_denied = True
+                                self._denied_exe_cache.add(cache_key)
                 else:
                     mem_info = proc.info.get("memory_info")
                     if mem_info is None:
@@ -278,11 +323,7 @@ class ProcessManager:
 
                 meta = get_exe_metadata(exe_path) if exe_path else {}
                 publisher = meta.get("publisher") or ""
-                app_title = (
-                    meta.get("product_name")
-                    or meta.get("file_description")
-                    or _clean_display_name(name)
-                )
+                app_title = _resolve_app_title(name, meta)
                 service_names = service_map.get(pid, [])
                 is_service = bool(service_names)
                 has_window = pid in windowed_pids
@@ -714,9 +755,28 @@ class ProcessManager:
         }
 
 
+_GENERIC_PRODUCT_NAMES = {
+    "microsoft® windows® operating system",
+    "microsoft windows operating system",
+    "windows operating system",
+    "operating system",
+}
+
+
 def _clean_display_name(exe_name: str) -> str:
     base = exe_name[:-4] if exe_name.lower().endswith(".exe") else exe_name
     return base.replace("_", " ").strip().title() or exe_name
+
+
+def _resolve_app_title(exe_name: str, meta: dict[str, str]) -> str:
+    prod = str(meta.get("product_name") or "").strip()
+    desc = str(meta.get("file_description") or "").strip()
+    if prod.lower() in _GENERIC_PRODUCT_NAMES or "\\" in prod or "/" in prod:
+        prod = ""
+    candidate = prod or desc
+    if candidate:
+        return candidate
+    return _clean_display_name(exe_name)
 
 
 def _post_wm_close_to_pid(target_pid: int) -> int:

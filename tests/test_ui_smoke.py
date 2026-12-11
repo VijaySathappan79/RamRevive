@@ -486,3 +486,41 @@ def test_os_protected_items_omit_kill_and_clean_controls(tmp_path: Path) -> None
 
         win._quit_application()
         app.processEvents()
+
+
+def test_silent_notifications_and_non_intrusive_tray(tmp_path: Path) -> None:
+    from core.monitor import DEFAULT_CONFIG
+    from PySide6.QtGui import QCloseEvent
+
+    assert DEFAULT_CONFIG["enable_notifications"] is False
+
+    shutil.copy(Path("d:/RamRevive/config.json"), tmp_path / "config.json")
+    (tmp_path / "assets").mkdir(exist_ok=True)
+    shutil.copy(Path("d:/RamRevive/assets/icon.ico"), tmp_path / "assets" / "icon.ico")
+
+    app = QApplication.instance() or QApplication([])
+    with (
+        patch("ui.dashboard.get_memory_stats", return_value={
+            "total": 16 * 1024 ** 3, "available": 1 * 1024 ** 3, "used": 15 * 1024 ** 3,
+            "free": 1 * 1024 ** 3, "percent": 94.0, "cached": 1024 ** 3,
+            "commit_used": 14 * 1024 ** 3, "commit_limit": 20 * 1024 ** 3, "commit_percent": 70.0,
+            "swap_total": 4 * 1024 ** 3, "swap_used": 1024 ** 3, "swap_percent": 25.0,
+            "cpu": 10.0, "process_count": 2, "uptime_seconds": 3600, "timestamp": "2026-12-11T12:00:00",
+        }),
+        patch("ui.dashboard.RamReviveMainWindow._refresh_processes_async"),
+    ):
+        win = RamReviveMainWindow(base_dir=tmp_path)
+        win.show()
+        win.config_manager.config["minimize_to_tray"] = True
+        if win.tray_icon is not None:
+            with patch.object(win.tray_icon, "showMessage") as mock_tray_msg, \
+                 patch.object(win.tray_icon, "isVisible", return_value=True):
+                win._maybe_notify_tray("High Memory Usage", "94%")
+                mock_tray_msg.assert_not_called()
+                ev = QCloseEvent()
+                win.closeEvent(ev)
+                mock_tray_msg.assert_not_called()
+        win._show_inline_feedback("Settings saved", "success")
+        assert win.inline_toast.text() == "Settings saved"
+        win._quit_application()
+        app.processEvents()

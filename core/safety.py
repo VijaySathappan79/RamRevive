@@ -5,6 +5,64 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+CORE_SHELL_HOST_NAMES = {
+    "textinputhost.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "searchapp.exe",
+    "lockapp.exe",
+    "pickerhost.exe",
+    "creddialoghost.exe",
+    "crossdeviceresume.exe",
+    "appactions.exe",
+    "shellhost.exe",
+    "shellappruntime.exe",
+    "logonui.exe",
+}
+
+# Built-in Windows library/media/video/photo players, user accessories, and external media apps
+# that are user-controllable even when packaged under WindowsApps / Windows Media Player / System32.
+USER_MEDIA_AND_ACCESSORY_APPS = {
+    "mediaplayer.exe",
+    "microsoft.media.player.exe",
+    "video.ui.exe",
+    "zunevideo.exe",
+    "zunemusic.exe",
+    "wmplayer.exe",
+    "photos.exe",
+    "microsoft.photos.exe",
+    "photosapp.exe",
+    "soundrecorder.exe",
+    "sndrec.exe",
+    "voicerecorder.exe",
+    "windowscamera.exe",
+    "camera.exe",
+    "clipchamp.exe",
+    "calculatorapp.exe",
+    "calc.exe",
+    "notepad.exe",
+    "mspaint.exe",
+    "paint.exe",
+    "snippingtool.exe",
+    "screensketch.exe",
+    "systemsettings.exe",
+    "vlc.exe",
+    "mpv.exe",
+    "potplayer.exe",
+    "potplayermini64.exe",
+    "mpc-hc64.exe",
+    "mpc-hc.exe",
+    "kmplayer.exe",
+    "gom.exe",
+    "kodi.exe",
+    "plex.exe",
+    "spotify.exe",
+    "itunes.exe",
+    "foobar2000.exe",
+    "musicbee.exe",
+}
+
 CRITICAL_SYSTEM_NAMES = {
     "system",
     "system idle process",
@@ -30,13 +88,8 @@ CRITICAL_SYSTEM_NAMES = {
     "spoolsv.exe",
     "lsaiso.exe",
     "secure system",
-    "textinputhost.exe",
-    "shellexperiencehost.exe",
-    "startmenuexperiencehost.exe",
-    "searchhost.exe",
-    "searchapp.exe",
-    "lockapp.exe",
     "applicationframehost.exe",
+    *CORE_SHELL_HOST_NAMES,
 }
 
 SECURITY_PROCESS_NAMES = {
@@ -101,16 +154,16 @@ class SafetyEngine:
 
     def __init__(self, protected_processes: list[str] | None = None) -> None:
         self._own_pid = os.getpid()
-        self._protected_names = set(CRITICAL_SYSTEM_NAMES)
-        if protected_processes:
-            self._protected_names |= {
-                p.strip().lower() for p in protected_processes if p.strip()
-            }
+        self._custom_protected = {
+            p.strip().lower() for p in (protected_processes or []) if p.strip()
+        }
+        self._protected_names = set(CRITICAL_SYSTEM_NAMES) | self._custom_protected
 
     def update_protected_list(self, protected_processes: list[str]) -> None:
-        self._protected_names = set(CRITICAL_SYSTEM_NAMES) | {
+        self._custom_protected = {
             p.strip().lower() for p in protected_processes if p.strip()
         }
+        self._protected_names = set(CRITICAL_SYSTEM_NAMES) | self._custom_protected
 
     def is_security_process(self, name: str, exe_path: str = "", publisher: str = "") -> bool:
         name_l = (name or "").strip().lower()
@@ -135,10 +188,16 @@ class SafetyEngine:
         if pid <= 4 or pid == self._own_pid:
             return True
         name_l = (name or "").strip().lower()
+        if name_l == "ramrevive.exe":
+            return True
         if name_l in self._protected_names:
             return True
         if self.is_security_process(name, exe_path, publisher):
             return True
+        if is_service:
+            return True
+        if name_l in USER_MEDIA_AND_ACCESSORY_APPS:
+            return False
         if exe_path:
             exe_l = exe_path.lower()
             critical_prefixes = (
@@ -153,8 +212,6 @@ class SafetyEngine:
             )
             if exe_l.startswith(critical_prefixes):
                 return True
-        if is_service:
-            return True
         return False
 
     def assess(
@@ -166,7 +223,8 @@ class SafetyEngine:
         publisher: str = "",
         is_service: bool = False,
     ) -> SafetyAssessment:
-        if pid == self._own_pid:
+        name_l = (name or "").strip().lower()
+        if pid == self._own_pid or name_l == "ramrevive.exe":
             return SafetyAssessment(
                 safe_for_trim=False,
                 safe_for_close=False,
@@ -176,7 +234,7 @@ class SafetyEngine:
                 reason="RamRevive excludes its own process from trimming and termination.",
             )
 
-        if pid <= 4 or (name or "").strip().lower() in self._protected_names:
+        if pid <= 4 or name_l in self._protected_names:
             return SafetyAssessment(
                 safe_for_trim=False,
                 safe_for_close=False,

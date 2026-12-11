@@ -143,3 +143,61 @@ def test_shell_host_protection_and_group_window_promotion() -> None:
     assert groups[0]["has_window"] is True
     assert groups[0]["primary_pid"] == 1002
     assert groups[0]["ram_mb"] == 520.0
+
+
+def test_media_players_and_external_apps_are_not_protected() -> None:
+    from core.process_manager import _resolve_app_title
+
+    pm = ProcessManager()
+    samples = [
+        ("MediaPlayer.exe", r"C:\Program Files\WindowsApps\Microsoft.Media.Player\MediaPlayer.exe", False),
+        ("Video.UI.exe", r"C:\Program Files\WindowsApps\Microsoft.ZuneVideo\Video.UI.exe", False),
+        ("wmplayer.exe", r"C:\Program Files (x86)\Windows Media Player\wmplayer.exe", False),
+        ("Photos.exe", r"C:\Program Files\WindowsApps\Microsoft.Windows.Photos\Photos.exe", False),
+        ("vlc.exe", r"C:\Program Files\VideoLAN\VLC\vlc.exe", True),
+        ("notepad.exe", r"C:\Windows\System32\notepad.exe", False),
+    ]
+    for exe_name, exe_path, has_win in samples:
+        cls = pm.classify_process(
+            pid=99999,
+            name=exe_name,
+            exe_path=exe_path,
+            publisher="Microsoft Corporation",
+            is_service=False,
+            has_window=has_win,
+            is_startup=False,
+            access_denied=False,
+        )
+        assert cls in ("User Application", "Background User Application")
+        assessment = pm.safety.assess(
+            pid=99999,
+            name=exe_name,
+            classification=cls,
+            exe_path=exe_path,
+            publisher="Microsoft Corporation",
+            is_service=False,
+        )
+        assert not assessment.is_protected
+        assert assessment.safe_for_trim
+        assert assessment.safe_for_close
+        assert assessment.safe_for_bulk_close
+
+    # RamRevive itself remains protected even by executable name
+    self_cls = pm.classify_process(
+        pid=88888,
+        name="RamRevive.exe",
+        exe_path=r"C:\Program Files\WindowsApps\VijaySathappan.RamRevive\RamRevive.exe",
+        publisher="Vijay Sathappan",
+        is_service=False,
+        has_window=True,
+        is_startup=False,
+        access_denied=False,
+    )
+    self_assess = pm.safety.assess(88888, "RamRevive.exe", self_cls)
+    assert self_assess.is_protected and not self_assess.safe_for_close
+
+    # Generic Microsoft® Windows® Operating System metadata falls back to FileDescription
+    assert _resolve_app_title(
+        "explorer.exe",
+        {"product_name": "Microsoft® Windows® Operating System", "file_description": "Windows Explorer"},
+    ) == "Windows Explorer"

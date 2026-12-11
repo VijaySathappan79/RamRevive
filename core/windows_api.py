@@ -681,14 +681,48 @@ def get_service_pid_map(ttl_seconds: float = 15.0) -> dict[int, list[str]]:
     return mapping
 
 
+def query_process_image_path(pid: int) -> str:
+    """
+    Resolve executable path via QueryFullProcessImageNameW using PROCESS_QUERY_LIMITED_INFORMATION.
+    Often succeeds for UWP / WindowsApps binaries even when psutil.Process.exe() hits AccessDenied.
+    """
+    if not IS_WINDOWS or pid <= 4:
+        return ""
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return ""
+        try:
+            buf_len = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(1024)
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len)):
+                return str(buf.value or "")
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+    return ""
+
+
 def get_windowed_pids() -> set[int]:
-    """Return PIDs that currently own at least one visible titled top-level window."""
+    """Return PIDs that own a visible top-level window OR a hosted UWP child CoreWindow."""
     pids: set[int] = set()
     if not IS_WINDOWS:
         return pids
     try:
         user32 = ctypes.windll.user32
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        uwp_host_hwnds: list[int] = []
+
+        def _child_cb(hwnd: int, _lparam: int) -> bool:
+            cpid = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(cpid))
+            if cpid.value > 0:
+                pids.add(int(cpid.value))
+            return True
+
+        child_proc = WNDENUMPROC(_child_cb)
 
         def _cb(hwnd: int, _lparam: int) -> bool:
             if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
@@ -696,9 +730,17 @@ def get_windowed_pids() -> set[int]:
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                 if pid.value > 0:
                     pids.add(int(pid.value))
+                    uwp_host_hwnds.append(int(hwnd))
             return True
 
         user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        # UWP/Store apps (Media Player, Movies & TV, Photos, etc.) run their UI CoreWindow
+        # as a child HWND inside ApplicationFrameHost top-level windows.
+        for parent_hwnd in uwp_host_hwnds:
+            try:
+                user32.EnumChildWindows(parent_hwnd, child_proc, 0)
+            except Exception:
+                pass
     except Exception as exc:
         logger.debug("EnumWindows failed: %s", exc)
     return pids
@@ -800,11 +842,20 @@ def get_startup_entries() -> list[dict[str, Any]]:
                         cmd_str = str(cmd_val)
                         exe_path = extract_exe_from_command(cmd_str)
                         meta = get_exe_metadata(exe_path) if exe_path else {}
+                        prod_raw = str(meta.get("product_name") or "").strip()
+                        if prod_raw.lower() in {
+                            "microsoft® windows® operating system",
+                            "microsoft windows operating system",
+                            "windows operating system",
+                            "operating system",
+                        }:
+                            prod_raw = ""
+                        disp_name = prod_raw or meta.get("file_description") or name
                         enabled = approved_map.get(name.lower(), True)
                         entries.append(
                             {
                                 "name": name,
-                                "display_name": meta.get("product_name") or meta.get("file_description") or name,
+                                "display_name": disp_name,
                                 "publisher": meta.get("publisher") or "Unknown Publisher",
                                 "exe_path": exe_path,
                                 "command": cmd_str,
