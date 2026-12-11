@@ -201,3 +201,55 @@ def test_media_players_and_external_apps_are_not_protected() -> None:
         "explorer.exe",
         {"product_name": "Microsoft® Windows® Operating System", "file_description": "Windows Explorer"},
     ) == "Windows Explorer"
+
+
+def test_graceful_close_spares_helpers_when_window_stays_open_and_plan_skips_active_apps() -> None:
+    import time
+    from types import SimpleNamespace
+    from core.analyzer import MemoryAnalyzer
+    from core.optimizer import SafeOptimizer
+
+    pm = ProcessManager([])
+    win_proc = SimpleNamespace(pid=2001)
+    helper_proc = SimpleNamespace(pid=2002)
+    win_proc.create_time = lambda: 100.0
+    helper_proc.create_time = lambda: 100.0
+    win_proc.name = lambda: "Antigravity.exe"
+    helper_proc.name = lambda: "language_server.exe"
+    win_proc.exe = lambda: r"C:\Apps\Antigravity.exe"
+    helper_proc.exe = lambda: r"C:\Apps\language_server.exe"
+    win_proc.is_running = lambda: True
+    helper_proc.is_running = lambda: True
+    terminated_helpers: list[int] = []
+    helper_proc.terminate = lambda: terminated_helpers.append(helper_proc.pid)
+
+    proc_map = {2001: win_proc, 2002: helper_proc}
+    with (
+        patch("core.process_manager.get_windowed_pids", return_value={2001}),
+        patch("core.process_manager._post_wm_close_to_pid", return_value=1),
+        patch("core.process_manager.psutil.Process", side_effect=lambda pid: proc_map[pid]),
+        patch("core.process_manager.psutil.wait_procs", return_value=([], [win_proc])),
+    ):
+        outcome = pm.graceful_close_application([2001, 2002], {2001: 100.0, 2002: 100.0}, wait_seconds=0.5)
+        assert not outcome["success"]
+        assert terminated_helpers == []  # Helper must NOT be killed if windowed app remained open
+
+    # Optimizer plan excludes foreground window app, newly launched (<25s), and busy CPU (>15%)
+    now_t = time.time()
+    fake_pm = MagicMock(spec=ProcessManager)
+    fake_pm.get_process_list.return_value = {
+        "processes": [
+            {"pid": 10, "name": "Antigravity.exe", "exe": r"C:\Apps\Antigravity.exe", "ram_mb": 900.0, "private_mb": 700.0, "cpu": 2.0, "create_time": now_t - 600, "protected": False, "classification": "User Application"},
+            {"pid": 11, "name": "Antigravity.exe", "exe": r"C:\Apps\Antigravity.exe", "ram_mb": 500.0, "private_mb": 400.0, "cpu": 1.0, "create_time": now_t - 600, "protected": False, "classification": "Background User Application"},
+            {"pid": 12, "name": "FreshApp.exe", "exe": r"C:\Apps\FreshApp.exe", "ram_mb": 400.0, "private_mb": 300.0, "cpu": 1.0, "create_time": now_t - 5, "protected": False, "classification": "User Application"},
+            {"pid": 13, "name": "IdleHeavy.exe", "exe": r"C:\Apps\IdleHeavy.exe", "ram_mb": 450.0, "private_mb": 350.0, "cpu": 0.5, "create_time": now_t - 500, "protected": False, "classification": "Background User Application"},
+        ],
+        "access_denied_count": 0,
+    }
+    opt = SafeOptimizer(fake_pm, MemoryAnalyzer(), None)
+    with patch("core.optimizer.get_foreground_window_pids", return_value={10}):
+        plan = opt.build_optimization_plan(min_working_set_mb=150.0)
+        cand_names = [c.name for c in plan["candidates"]]
+        assert "Antigravity.exe" not in cand_names
+        assert "FreshApp.exe" not in cand_names
+        assert "IdleHeavy.exe" in cand_names

@@ -61,15 +61,31 @@ def resolve_icon_file(resource_dir: Path, filename: str, fallback: str = "icon.i
     return resource_dir / "assets" / fallback
 
 
+class _SafeRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler resilient to transient Windows file-lock errors during rollover."""
+
+    def doRollover(self) -> None:
+        try:
+            super().doRollover()
+        except (PermissionError, OSError):
+            pass
+
+
 def configure_logging(base_dir: Path, level_name: str = "INFO") -> None:
     log_dir = base_dir / "data"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "ramrevive.log"
 
     level = getattr(logging, level_name.upper(), logging.INFO)
-    handlers: list[logging.Handler] = [
-        RotatingFileHandler(log_file, maxBytes=1_048_576, backupCount=3, encoding="utf-8")
-    ]
+    handlers: list[logging.Handler] = []
+    try:
+        handlers.append(
+            _SafeRotatingFileHandler(
+                log_file, maxBytes=1_048_576, backupCount=3, encoding="utf-8"
+            )
+        )
+    except OSError:
+        pass
     if sys.stdout is not None:
         handlers.append(logging.StreamHandler(sys.stdout))
 
@@ -181,6 +197,7 @@ def main() -> int:
     try:
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QColor, QIcon
+        from PySide6.QtNetwork import QLocalServer, QLocalSocket
         from PySide6.QtWidgets import QApplication
     except ImportError as exc:
         logger.critical("PySide6 is required to run RamRevive: %s", exc)
@@ -194,6 +211,26 @@ def main() -> int:
     app.setApplicationName("RamRevive")
     app.setOrganizationName("RamRevive")
 
+    # Single-instance activation: if RamRevive is already running in tray, focus it instead of
+    # launching a second competing process against the SQLite DB and log files.
+    mutex_handle = None
+    if sys.platform == "win32":
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            mutex_handle = kernel32.CreateMutexW(None, False, "Local\\RamRevive_SingleInstance_Mutex")
+            if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+                sock = QLocalSocket()
+                sock.connectToServer("RamRevive_SingleInstance_IPC")
+                if sock.waitForConnected(800):
+                    sock.write(b"SHOW")
+                    sock.waitForBytesWritten(500)
+                    sock.disconnectFromServer()
+                    if mutex_handle:
+                        kernel32.CloseHandle(mutex_handle)
+                    return 0
+        except Exception:
+            pass
+
     taskbar_icon_path = resolve_icon_file(resource_dir, "taskbar.ico", fallback="icon.ico")
     splash_icon_path = resolve_icon_file(resource_dir, "icon.ico", fallback="taskbar.ico")
     if taskbar_icon_path.exists():
@@ -205,6 +242,19 @@ def main() -> int:
     splash_started = time.monotonic()
 
     window = RamReviveMainWindow(base_dir=writable_dir, resource_dir=resource_dir)
+    ipc_server = QLocalServer(window)
+    QLocalServer.removeServer("RamRevive_SingleInstance_IPC")
+    if ipc_server.listen("RamRevive_SingleInstance_IPC"):
+        def _on_ipc_conn() -> None:
+            client = ipc_server.nextPendingConnection()
+            if client is not None:
+                client.readAll()
+                client.close()
+                client.deleteLater()
+            window._restore_from_tray()
+
+        ipc_server.newConnection.connect(_on_ipc_conn)
+
     splash.showMessage(
         "Loading live metrics...\n",
         Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
@@ -219,7 +269,13 @@ def main() -> int:
 
     window.show()
     splash.finish(window)
-    return app.exec()
+    rc = app.exec()
+    if mutex_handle and sys.platform == "win32":
+        try:
+            ctypes.windll.kernel32.CloseHandle(mutex_handle)
+        except Exception:
+            pass
+    return rc
 
 
 if __name__ == "__main__":

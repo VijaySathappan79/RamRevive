@@ -748,6 +748,35 @@ def get_windowed_pids() -> set[int]:
     return pids
 
 
+def get_foreground_window_pids() -> set[int]:
+    """Return the PID(s) owning the currently active foreground window and hosted child windows."""
+    pids: set[int] = set()
+    if not IS_WINDOWS:
+        return pids
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return pids
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value > 0:
+            pids.add(int(pid.value))
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _child_cb(chwnd: int, _lparam: int) -> bool:
+            cpid = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(chwnd, ctypes.byref(cpid))
+            if cpid.value > 0:
+                pids.add(int(cpid.value))
+            return True
+
+        user32.EnumChildWindows(hwnd, WNDENUMPROC(_child_cb), 0)
+    except Exception:
+        pass
+    return pids
+
+
 def extract_exe_from_command(command: str) -> str:
     """Parse an executable path out of a Windows startup command string (handles unquoted spaces)."""
     cmd = (command or "").strip()

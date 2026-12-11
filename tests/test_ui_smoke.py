@@ -491,22 +491,24 @@ def test_os_protected_items_omit_kill_and_clean_controls(tmp_path: Path) -> None
 def test_silent_notifications_and_non_intrusive_tray(tmp_path: Path) -> None:
     from core.monitor import DEFAULT_CONFIG
     from PySide6.QtGui import QCloseEvent
+    from ui.components import NotificationCenterDialog
 
-    assert DEFAULT_CONFIG["enable_notifications"] is False
+    assert DEFAULT_CONFIG["enable_notifications"] is True
 
     shutil.copy(Path("d:/RamRevive/config.json"), tmp_path / "config.json")
     (tmp_path / "assets").mkdir(exist_ok=True)
     shutil.copy(Path("d:/RamRevive/assets/icon.ico"), tmp_path / "assets" / "icon.ico")
 
     app = QApplication.instance() or QApplication([])
+    high_stats = {
+        "total": 16 * 1024 ** 3, "available": 1 * 1024 ** 3, "used": 15 * 1024 ** 3,
+        "free": 1 * 1024 ** 3, "percent": 94.0, "cached": 1024 ** 3,
+        "commit_used": 18.5 * 1024 ** 3, "commit_limit": 20 * 1024 ** 3, "commit_percent": 92.5,
+        "swap_total": 4 * 1024 ** 3, "swap_used": 3.6 * 1024 ** 3, "swap_percent": 90.0,
+        "cpu": 10.0, "process_count": 2, "uptime_seconds": 3600, "timestamp": "2026-12-11T12:00:00",
+    }
     with (
-        patch("ui.dashboard.get_memory_stats", return_value={
-            "total": 16 * 1024 ** 3, "available": 1 * 1024 ** 3, "used": 15 * 1024 ** 3,
-            "free": 1 * 1024 ** 3, "percent": 94.0, "cached": 1024 ** 3,
-            "commit_used": 14 * 1024 ** 3, "commit_limit": 20 * 1024 ** 3, "commit_percent": 70.0,
-            "swap_total": 4 * 1024 ** 3, "swap_used": 1024 ** 3, "swap_percent": 25.0,
-            "cpu": 10.0, "process_count": 2, "uptime_seconds": 3600, "timestamp": "2026-12-11T12:00:00",
-        }),
+        patch("ui.dashboard.get_memory_stats", return_value=high_stats),
         patch("ui.dashboard.RamReviveMainWindow._refresh_processes_async"),
     ):
         win = RamReviveMainWindow(base_dir=tmp_path)
@@ -515,11 +517,37 @@ def test_silent_notifications_and_non_intrusive_tray(tmp_path: Path) -> None:
         if win.tray_icon is not None:
             with patch.object(win.tray_icon, "showMessage") as mock_tray_msg, \
                  patch.object(win.tray_icon, "isVisible", return_value=True):
-                win._maybe_notify_tray("High Memory Usage", "94%")
-                mock_tray_msg.assert_not_called()
+                # 1. Strictly silent while the user is actively using RamRevive
+                with patch.object(win, "isActiveWindow", return_value=True):
+                    win._maybe_notify_tray("High Memory Usage", "94%")
+                    mock_tray_msg.assert_not_called()
+
+                # 2. Fires smart alerts when running in background (minimized / inactive)
+                with patch.object(win, "isActiveWindow", return_value=False):
+                    win._on_stats_received(high_stats)
+                    win._on_background_leak_detected("Chrome", 240.0)
+                    assert mock_tray_msg.call_count >= 3
+                    assert any(a["kind"] == "critical_ram" for a in win._alert_history)
+                    assert any(a["kind"] == "high_commit" for a in win._alert_history)
+                    assert any(a["kind"] == "high_pagefile" for a in win._alert_history)
+                    assert any(a["kind"] == "leak:chrome" for a in win._alert_history)
+
+                # 3. Respects opt-out when enable_notifications is disabled
+                mock_tray_msg.reset_mock()
+                win.config_manager.config["enable_notifications"] = False
                 ev = QCloseEvent()
                 win.closeEvent(ev)
-                mock_tray_msg.assert_not_called()
+                with patch.object(win, "isActiveWindow", return_value=False):
+                    win._maybe_notify_tray("Test", "msg")
+                    mock_tray_msg.assert_not_called()
+
+        dlg = NotificationCenterDialog(
+            win._active_alert_text,
+            list(win._alert_history),
+            bg_enabled=True,
+            parent=win,
+        )
+        assert dlg.windowTitle().startswith("RamRevive")
         win._show_inline_feedback("Settings saved", "success")
         assert win.inline_toast.text() == "Settings saved"
         win._quit_application()

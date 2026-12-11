@@ -1551,3 +1551,119 @@ class SelfDiagnosticsDialog(FluentDialog):
             return
         Path(path).write_text(json.dumps(self._snapshot, indent=2), encoding="utf-8")
         QMessageBox.information(self, "Export Complete", f"Diagnostic snapshot saved to:\n{path}")
+
+
+class NotificationCenterDialog(FluentDialog):
+    """Displays live alert status and recent background memory alerts with quick actions."""
+
+    def __init__(
+        self,
+        active_status: str,
+        alerts: list[dict[str, Any]],
+        bg_enabled: bool = True,
+        parent: QWidget | None = None,
+        theme: str = "dark",
+    ) -> None:
+        super().__init__(parent, theme=theme)
+        self.setWindowTitle("RamRevive — Alerts & Notifications")
+        self.resize(640, 430)
+        self.requested_action: str | None = None
+        p = get_palette(theme)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        title = QLabel("Background Alerts & Notifications", self)
+        title.setObjectName("PageTitle")
+        hdr.addWidget(title, 1)
+
+        pill = QLabel("Background Alerts On" if bg_enabled else "Background Alerts Off", self)
+        pill.setObjectName("StatusPill")
+        pill.setProperty("active", "true" if bg_enabled else "false")
+        hdr.addWidget(pill)
+        layout.addLayout(hdr)
+
+        status_card = QFrame(self)
+        status_card.setObjectName("Card")
+        sc_l = QVBoxLayout(status_card)
+        sc_l.setContentsMargins(14, 10, 14, 10)
+        status_lbl = QLabel(active_status or "No active memory alerts.", status_card)
+        status_lbl.setWordWrap(True)
+        sc_l.addWidget(status_lbl)
+        layout.addWidget(status_card)
+
+        if alerts:
+            table = QTableWidget(len(alerts), 4, self)
+            table.setHorizontalHeaderLabels(["Time", "Severity", "Alert", "Details"])
+            table.setAlternatingRowColors(True)
+            table.setWordWrap(True)
+            table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            table.verticalHeader().setVisible(False)
+            table.setShowGrid(False)
+            hv = table.horizontalHeader()
+            hv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            hv.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+            hv.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+
+            for r, alert in enumerate(alerts):
+                table.setItem(r, 0, QTableWidgetItem(str(alert.get("time", ""))))
+                sev = str(alert.get("severity", "info")).upper()
+                sev_item = QTableWidgetItem(sev)
+                if sev == "CRITICAL":
+                    sev_item.setForeground(QColor(p["critical"]))
+                elif sev == "WARNING":
+                    sev_item.setForeground(QColor(p["warning"]))
+                else:
+                    sev_item.setForeground(QColor(p["success"]))
+                table.setItem(r, 1, sev_item)
+                table.setItem(r, 2, QTableWidgetItem(str(alert.get("title", ""))))
+                table.setItem(r, 3, QTableWidgetItem(str(alert.get("message", ""))))
+            table.resizeRowsToContents()
+            layout.addWidget(table, 1)
+        else:
+            empty_card = QFrame(self)
+            empty_card.setObjectName("Card")
+            el = QVBoxLayout(empty_card)
+            el.setContentsMargins(18, 22, 18, 22)
+            el.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty_lbl = QLabel(
+                "No background alerts triggered yet. High RAM, commit pressure, pagefile spikes, "
+                "and runaway app leaks appear here automatically while running.",
+                empty_card,
+            )
+            empty_lbl.setObjectName("MutedText")
+            empty_lbl.setWordWrap(True)
+            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            el.addWidget(empty_lbl)
+            layout.addWidget(empty_card, 1)
+
+        btn_row = QHBoxLayout()
+        if alerts:
+            clear_btn = QPushButton("Clear History", self)
+            clear_btn.clicked.connect(lambda: self._finish("clear"))
+            btn_row.addWidget(clear_btn)
+        btn_row.addStretch(1)
+
+        ana_btn = QPushButton("Analyse", self)
+        ana_btn.setObjectName("PrimaryButton")
+        ana_btn.clicked.connect(lambda: self._finish("analyse"))
+        btn_row.addWidget(ana_btn)
+
+        clean_btn = QPushButton("Clean RAM", self)
+        clean_btn.setObjectName("WarningButton")
+        clean_btn.clicked.connect(lambda: self._finish("clean"))
+        btn_row.addWidget(clean_btn)
+
+        close_btn = QPushButton("Close", self)
+        close_btn.clicked.connect(self.reject)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def _finish(self, action: str) -> None:
+        self.requested_action = action
+        self.accept()

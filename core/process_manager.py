@@ -676,47 +676,60 @@ class ProcessManager:
                 failed_details.append(f"Could not access PID {pid}: {exc}")
 
         # 1. Wait once in parallel for all windowed processes to close cleanly
+        window_stayed_open = False
         if window_procs:
             _, alive_win = psutil.wait_procs(
-                [p for _, p, _ in window_procs], timeout=min(wait_seconds, 1.5)
+                [p for _, p, _ in window_procs], timeout=min(max(wait_seconds, 1.5), 3.0)
             )
             alive_set = {p.pid for p in alive_win}
             for pid, _proc, name in window_procs:
                 if pid in alive_set:
+                    window_stayed_open = True
                     remaining_pids.append(pid)
                     failed_details.append(f"'{name}' stayed open (may have unsaved work).")
                 else:
                     closed_pids.append(pid)
 
-        # 2. Terminate any still-alive non-windowed child helpers in one parallel batch
+        # 2. Only terminate non-windowed child helpers when no windowed host stayed alive
+        # (prevents half-closing multi-process Electron/IDE apps and leaving orphaned lock holders).
         terminating: list[psutil.Process] = []
         term_names: dict[int, str] = {}
-        for pid, proc, name in helper_procs:
-            try:
-                if not proc.is_running():
+        if window_stayed_open:
+            for pid, proc, _name in helper_procs:
+                try:
+                    if proc.is_running():
+                        remaining_pids.append(pid)
+                    else:
+                        closed_pids.append(pid)
+                except psutil.NoSuchProcess:
                     closed_pids.append(pid)
-                    continue
-                proc.terminate()
-                terminating.append(proc)
-                term_names[pid] = name
-            except psutil.NoSuchProcess:
-                closed_pids.append(pid)
-            except psutil.AccessDenied:
-                remaining_pids.append(pid)
-                failed_details.append(f"Access denied closing '{name}' (PID {pid})")
-            except Exception as exc:
-                remaining_pids.append(pid)
-                failed_details.append(f"Could not close '{name}': {exc}")
+        else:
+            for pid, proc, name in helper_procs:
+                try:
+                    if not proc.is_running():
+                        closed_pids.append(pid)
+                        continue
+                    proc.terminate()
+                    terminating.append(proc)
+                    term_names[pid] = name
+                except psutil.NoSuchProcess:
+                    closed_pids.append(pid)
+                except psutil.AccessDenied:
+                    remaining_pids.append(pid)
+                    failed_details.append(f"Access denied closing '{name}' (PID {pid})")
+                except Exception as exc:
+                    remaining_pids.append(pid)
+                    failed_details.append(f"Could not close '{name}': {exc}")
 
-        if terminating:
-            _, still_alive = psutil.wait_procs(terminating, timeout=min(wait_seconds, 1.0))
-            alive_set = {p.pid for p in still_alive}
-            for proc in terminating:
-                if proc.pid in alive_set:
-                    remaining_pids.append(proc.pid)
-                    failed_details.append(f"'{term_names.get(proc.pid, proc.pid)}' stayed open")
-                else:
-                    closed_pids.append(proc.pid)
+            if terminating:
+                _, still_alive = psutil.wait_procs(terminating, timeout=min(wait_seconds, 1.5))
+                alive_set = {p.pid for p in still_alive}
+                for proc in terminating:
+                    if proc.pid in alive_set:
+                        remaining_pids.append(proc.pid)
+                        failed_details.append(f"'{term_names.get(proc.pid, proc.pid)}' stayed open")
+                    else:
+                        closed_pids.append(proc.pid)
 
         all_closed = len(remaining_pids) == 0
         summary = (

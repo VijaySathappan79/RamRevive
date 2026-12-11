@@ -32,7 +32,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "confirm_before_cleanup": True,
     "memory_warning_threshold": 80,
     "memory_critical_threshold": 90,
-    "enable_notifications": False,
+    "enable_notifications": True,
     "enable_history": True,
     "history_retention_days": 90,
     "process_history_retention_days": 30,

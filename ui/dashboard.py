@@ -68,6 +68,7 @@ from ui.components import (
     LightweightLineChart,
     LivePerformanceChart,
     MetricCard,
+    NotificationCenterDialog,
     OptimizationResultDialog,
     ProcessDetailsDialog,
     SafeOptimizationDialog,
@@ -89,6 +90,7 @@ class MonitorWorker(QThread):
     """Non-blocking background monitoring thread collecting live RAM & CPU telemetry."""
 
     stats_ready = Signal(dict)
+    leak_detected = Signal(str, float)
     error_occurred = Signal(str)
 
     def __init__(
@@ -142,6 +144,17 @@ class MonitorWorker(QThread):
                         except Exception:
                             top_procs = []
                     self.analyzer.record_observation(stats, top_procs)
+                    if top_procs:
+                        for proc_item in top_procs[:10]:
+                            if proc_item.get("protected"):
+                                continue
+                            pkey = (int(proc_item["pid"]), float(proc_item.get("create_time", 0.0)))
+                            hist = self.analyzer._proc_history.get(pkey)
+                            if hist and len(hist) >= 6:
+                                delta = float(hist[-1]) - float(hist[0])
+                                if delta >= 150.0:
+                                    self.leak_detected.emit(str(proc_item["name"]), round(delta, 1))
+                                    break
 
                     if cfg.get("enable_history", True):
                         pending_batch.append(stats)
@@ -263,6 +276,9 @@ class RamReviveMainWindow(QMainWindow):
         self._selected_bg_keys: set[str] = set()
         self._last_alert_time: float = 0.0
         self._active_alert_text: str = "No active memory alerts."
+        self._alert_history: deque[dict[str, str]] = deque(maxlen=50)
+        self._alert_cooldowns: dict[str, float] = {}
+        self._active_pressure_state: str = "normal"
         self._really_quit = False
         self._is_closing = False
         self._active_theme: str = str(self.config_manager.config.get("theme", "dark"))
@@ -1612,7 +1628,7 @@ class RamReviveMainWindow(QMainWindow):
         mon_l.addWidget(SettingRow("Warning threshold", "Highlight elevated memory usage in dashboard", self.set_warn_spin))
         mon_l.addWidget(SettingRow("Critical threshold", "Flag sustained high memory pressure alerts", self.set_crit_spin))
         mon_l.addWidget(SettingRow("Start monitoring on launch", "Begin live telemetry immediately when opened", self.set_auto_mon_chk))
-        mon_l.addWidget(SettingRow("Background tray alerts", "Show a Windows toast when memory exceeds critical while minimized", self.set_notif_chk))
+        mon_l.addWidget(SettingRow("Background alerts & notifications", "Alert in Windows tray for high RAM, commit, pagefile, and memory leaks while minimized", self.set_notif_chk))
         mon_l.addWidget(SettingRow("Minimize to system tray", "Keep RamRevive running silently in the tray on window close", self.set_tray_chk))
         mon_l.addWidget(SettingRow("Launch on Windows sign-in", "Start RamRevive automatically when signing into Windows", self.set_startup_chk, is_last=True))
         layout.addWidget(mon_card)
@@ -1737,6 +1753,8 @@ class RamReviveMainWindow(QMainWindow):
         stop_act.triggered.connect(self.stop_monitoring)
         analyse_act = QAction("Analyse Memory", self)
         analyse_act.triggered.connect(self.run_analysis_action)
+        clean_act = QAction("Clean RAM", self)
+        clean_act.triggered.connect(self.run_clear_workflow)
         exit_act = QAction("Exit RamRevive", self)
         exit_act.triggered.connect(self._quit_application)
 
@@ -1744,17 +1762,23 @@ class RamReviveMainWindow(QMainWindow):
         menu.addAction(start_act)
         menu.addAction(stop_act)
         menu.addAction(analyse_act)
+        menu.addAction(clean_act)
         menu.addSeparator()
         menu.addAction(exit_act)
 
         self.tray_icon.setContextMenu(menu)
         self.tray_icon.activated.connect(self._on_tray_activated)
+        self.tray_icon.messageClicked.connect(self._on_tray_message_clicked)
         self.tray_icon.setToolTip("RamRevive — Smarter Memory. Faster Performance.")
         self.tray_icon.show()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self._restore_from_tray()
+
+    def _on_tray_message_clicked(self) -> None:
+        self._restore_from_tray()
+        self._switch_page(4)
 
     def _restore_from_tray(self) -> None:
         self.showNormal()
@@ -1907,7 +1931,22 @@ class RamReviveMainWindow(QMainWindow):
         self._toast_timer.start(max(1200, int(duration_ms)))
 
     def _show_notifications_popup(self) -> None:
-        QMessageBox.information(self, "RamRevive Notifications", self._active_alert_text)
+        bg_on = bool(self.config_manager.config.get("enable_notifications", True))
+        dlg = NotificationCenterDialog(
+            self._active_alert_text,
+            list(reversed(list(self._alert_history))),
+            bg_enabled=bg_on,
+            parent=self,
+            theme=self._active_theme,
+        )
+        if dlg.exec() == NotificationCenterDialog.DialogCode.Accepted:
+            if dlg.requested_action == "clean":
+                self.run_clear_workflow()
+            elif dlg.requested_action == "analyse":
+                self.run_analysis_action()
+            elif dlg.requested_action == "clear":
+                self._alert_history.clear()
+                self._show_inline_feedback("Alert history cleared.", "info")
 
     def refresh_all_live(self) -> None:
         self._run_async(get_memory_stats, self._on_stats_received, silent_errors=True)
@@ -1931,6 +1970,7 @@ class RamReviveMainWindow(QMainWindow):
             self,
         )
         self.monitor_worker.stats_ready.connect(self._on_stats_received)
+        self.monitor_worker.leak_detected.connect(self._on_background_leak_detected)
         self.monitor_worker.error_occurred.connect(
             lambda msg: logger.warning("Monitor tick warning: %s", msg)
         )
@@ -2050,50 +2090,160 @@ class RamReviveMainWindow(QMainWindow):
         cfg = self.config_manager.config
         warn_t = float(cfg.get("memory_warning_threshold", 80))
         crit_t = float(cfg.get("memory_critical_threshold", 90))
-        p_cur = get_palette(cfg.get("theme", "dark"))
+        p_cur = get_palette(cfg.get("theme", "dark"), accent_override=cfg.get("accent_color"))
+
+        if self.tray_icon is not None:
+            self.tray_icon.setToolTip(
+                f"RamRevive — RAM {stats['percent']:.0f}% ({avail_gb:.1f} GB free) • CPU {stats['cpu']:.0f}%"
+            )
+
+        top_non_os = next(
+            (g["app_name"] for g in self._grouped_apps if not g.get("protected")),
+            None,
+        )
 
         if stats["percent"] >= crit_t:
             self.dash_alert_banner.setProperty("severity", "critical")
             msg = f"High memory usage ({stats['percent']:.1f}%) — only {avail_gb:.2f} GB free."
+            if top_non_os:
+                msg += f" Top app: {top_non_os}."
             self.dash_alert_label.setText(msg)
             self.dash_alert_banner.setVisible(True)
             self.notif_btn.setObjectName("IconDangerBtn")
             self.notif_btn.setIcon(make_vector_icon("bell", p_cur["critical"], 16))
             self.notif_btn.setToolTip(msg)
             self._active_alert_text = msg
-            self._maybe_notify_tray("High Memory Usage", msg)
+            self._active_pressure_state = "critical"
+            self._dispatch_alert(
+                "critical_ram",
+                "critical",
+                "High Memory Usage",
+                msg,
+                cooldown_sec=300.0,
+                tray_icon_kind=QSystemTrayIcon.MessageIcon.Critical,
+            )
         elif stats["percent"] >= warn_t:
             self.dash_alert_banner.setProperty("severity", "warning")
-            msg = f"Elevated memory usage ({stats['percent']:.1f}%)."
+            msg = f"Elevated memory usage ({stats['percent']:.1f}%) — {avail_gb:.2f} GB free."
+            if top_non_os:
+                msg += f" Top app: {top_non_os}."
             self.dash_alert_label.setText(msg)
             self.dash_alert_banner.setVisible(True)
             self.notif_btn.setObjectName("IconWarnBtn")
             self.notif_btn.setIcon(make_vector_icon("bell", p_cur["warning"], 16))
             self.notif_btn.setToolTip(msg)
             self._active_alert_text = msg
+            if self._active_pressure_state == "normal":
+                self._dispatch_alert(
+                    "warning_ram",
+                    "warning",
+                    "Elevated Memory Usage",
+                    msg,
+                    cooldown_sec=600.0,
+                    tray_icon_kind=QSystemTrayIcon.MessageIcon.Warning,
+                )
+            self._active_pressure_state = "warning"
         else:
+            if (
+                self._active_pressure_state in ("warning", "critical")
+                and stats["percent"] <= max(40.0, warn_t - 10.0)
+            ):
+                self._dispatch_alert(
+                    "memory_recovered",
+                    "info",
+                    "Memory Pressure Normal",
+                    f"RAM usage dropped back to {stats['percent']:.1f}% ({avail_gb:.2f} GB free).",
+                    cooldown_sec=600.0,
+                    tray_icon_kind=QSystemTrayIcon.MessageIcon.Information,
+                )
+            self._active_pressure_state = "normal"
             self.dash_alert_banner.setVisible(False)
             self.notif_btn.setObjectName("IconBtn")
             self.notif_btn.setIcon(make_vector_icon("bell", p_cur["text_secondary"], 16))
-            self.notif_btn.setToolTip("No active alerts")
+            count_note = f" ({len(self._alert_history)} logged)" if self._alert_history else ""
+            self.notif_btn.setToolTip(f"No active alerts{count_note}")
             self._active_alert_text = "No active memory alerts."
+
+        # Additional virtual commit & pagefile saturation alerts when running background
+        commit_pct = float(stats.get("commit_percent", 0.0))
+        if commit_pct >= 90.0:
+            self._dispatch_alert(
+                "high_commit",
+                "critical" if commit_pct >= 96.0 else "warning",
+                "High Virtual Commit Charge",
+                f"System commit reached {commit_pct:.0f}% ({commit_used_gb:.1f} / {commit_limit_gb:.1f} GB). Save open work or close idle apps.",
+                cooldown_sec=600.0,
+                tray_icon_kind=QSystemTrayIcon.MessageIcon.Warning,
+            )
+        if stats.get("swap_available", True) and float(stats.get("swap_percent", 0.0)) >= 85.0:
+            self._dispatch_alert(
+                "high_pagefile",
+                "warning",
+                "Pagefile Near Capacity",
+                f"Windows pagefile is {stats['swap_percent']:.0f}% full; performance may slow down.",
+                cooldown_sec=600.0,
+                tray_icon_kind=QSystemTrayIcon.MessageIcon.Warning,
+            )
+
         self.notif_btn.style().unpolish(self.notif_btn)
         self.notif_btn.style().polish(self.notif_btn)
         self.dash_alert_banner.style().unpolish(self.dash_alert_banner)
         self.dash_alert_banner.style().polish(self.dash_alert_banner)
 
-    def _maybe_notify_tray(self, title: str, message: str) -> None:
+    def _on_background_leak_detected(self, proc_name: str, growth_mb: float) -> None:
+        self._dispatch_alert(
+            f"leak:{proc_name.lower()}",
+            "warning",
+            "Sustained Memory Growth",
+            f"'{proc_name}' grew by +{growth_mb:.0f} MB across recent background checks.",
+            cooldown_sec=900.0,
+            tray_icon_kind=QSystemTrayIcon.MessageIcon.Warning,
+        )
+
+    def _dispatch_alert(
+        self,
+        kind: str,
+        severity: str,
+        title: str,
+        message: str,
+        cooldown_sec: float = 300.0,
+        tray_icon_kind: QSystemTrayIcon.MessageIcon = QSystemTrayIcon.MessageIcon.Warning,
+    ) -> None:
+        now = time.monotonic()
+        last_ts = self._alert_cooldowns.get(kind, 0.0)
+        if last_ts > 0.0 and (now - last_ts) < cooldown_sec:
+            return
+        self._alert_cooldowns[kind] = now
+        self._alert_history.append(
+            {
+                "time": time.strftime("%H:%M:%S"),
+                "severity": severity,
+                "kind": kind,
+                "title": title,
+                "message": message,
+            }
+        )
+        self._maybe_notify_tray(title, message, icon_kind=tray_icon_kind, bypass_global_cooldown=True)
+
+    def _maybe_notify_tray(
+        self,
+        title: str,
+        message: str,
+        icon_kind: QSystemTrayIcon.MessageIcon = QSystemTrayIcon.MessageIcon.Warning,
+        bypass_global_cooldown: bool = False,
+    ) -> None:
+        is_running_in_background = (not self.isActiveWindow()) or self.isMinimized() or (not self.isVisible())
         if (
-            not self.config_manager.config.get("enable_notifications", False)
+            not self.config_manager.config.get("enable_notifications", True)
             or not self.tray_icon
-            or self.isActiveWindow()
+            or not is_running_in_background
         ):
             return
         now = time.monotonic()
-        if now - self._last_alert_time < 300:
+        if not bypass_global_cooldown and (now - self._last_alert_time < 300):
             return
         self._last_alert_time = now
-        self.tray_icon.showMessage(title, message, QSystemTrayIcon.MessageIcon.Warning, 4000)
+        self.tray_icon.showMessage(title, message, icon_kind, 5000)
 
     def _on_hw_info_loaded(self, info: dict[str, Any]) -> None:
         dimms = info.get("memory_modules", [])

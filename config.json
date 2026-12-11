@@ -1,7 +1,7 @@
 {
   "app_name": "RamRevive",
   "app_version": "1.2.6",
-  "theme": "dark",
+  "theme": "system",
   "accent_color": "#00A8FF",
   "ui_scale": 100,
   "refresh_interval": 2,
@@ -10,7 +10,7 @@
   "confirm_before_cleanup": true,
   "memory_warning_threshold": 80,
   "memory_critical_threshold": 90,
-  "enable_notifications": false,
+  "enable_notifications": true,
   "enable_history": true,
   "history_retention_days": 90,
   "process_history_retention_days": 30,

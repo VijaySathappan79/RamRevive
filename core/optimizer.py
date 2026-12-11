@@ -11,7 +11,7 @@ from typing import Any
 from core.analyzer import MemoryAnalyzer
 from core.monitor import DatabaseManager, get_memory_stats
 from core.process_manager import ProcessManager
-from core.windows_api import empty_working_set
+from core.windows_api import empty_working_set, get_foreground_window_pids
 
 logger = logging.getLogger("ramrevive.optimizer")
 
@@ -92,6 +92,13 @@ class SafeOptimizer:
         )
         processes = proc_result["processes"]
         scored = self.analyzer.score_candidates(initial_stats, processes)
+        now_epoch = time.time()
+        fg_pids = get_foreground_window_pids()
+        fg_exes = {
+            (str(p.get("exe") or "").lower() or str(p.get("name") or "").lower())
+            for p in processes
+            if int(p.get("pid", 0)) in fg_pids
+        }
 
         candidates: list[OptimizationCandidate] = []
         excluded_protected_count = 0
@@ -105,6 +112,17 @@ class SafeOptimizer:
                 continue
             actionable_mb += float(proc.get("ram_mb", 0.0))
             if proc.get("ram_mb", 0.0) < min_working_set_mb:
+                continue
+
+            # Never interrupt actively focused apps, freshly launching apps (<25s), or busy CPU work
+            pid_i = int(proc["pid"])
+            proc_sig = str(proc.get("exe") or "").lower() or str(proc.get("name") or "").lower()
+            create_t = float(proc.get("create_time", 0.0) or 0.0)
+            if pid_i in fg_pids or (proc_sig and proc_sig in fg_exes):
+                continue
+            if create_t > 0.0 and 0.0 <= (now_epoch - create_t) < 25.0:
+                continue
+            if float(proc.get("cpu", 0.0)) > 15.0:
                 continue
 
             reason_parts = [f"Using {proc['ram_mb']:.1f} MB RAM"]
