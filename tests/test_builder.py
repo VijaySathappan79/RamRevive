@@ -140,7 +140,7 @@ def test_msix_manifest_logos_and_staging(tmp_path: Path) -> None:
         out_dir=tmp_path / "listing_logos",
     )
     assert (tmp_path / "listing_logos" / "StoreLogo_300x300.png").is_file()
-    assert len(listing_logos) == 11
+    assert len(listing_logos) == 13
 
     from core.windows_api import is_msix_packaged
 

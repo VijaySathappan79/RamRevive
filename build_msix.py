@@ -87,10 +87,54 @@ def render_manifest(
     return dest_path
 
 
+def _load_trimmed_icon_pixmap(icon_path: Path):
+    """Load icon at highest resolution and crop surrounding dead transparent rim for full-bleed Store tiles."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QIcon, QImage, QPixmap
+
+    if not icon_path.exists():
+        return QPixmap()
+
+    img = QImage(str(icon_path))
+    if img.isNull():
+        pix = QIcon(str(icon_path)).pixmap(512, 512)
+        if pix.isNull():
+            return QPixmap()
+        img = pix.toImage()
+
+    img = img.convertToFormat(QImage.Format.Format_RGBA8888)
+    w, h = img.width(), img.height()
+    min_x, min_y = w, h
+    max_x, max_y = -1, -1
+    for y in range(h):
+        for x in range(w):
+            if img.pixelColor(x, y).alpha() > 24:
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+
+    if max_x > min_x and max_y > min_y:
+        side = max(max_x - min_x + 1, max_y - min_y + 1)
+        cx = (min_x + max_x) / 2.0
+        cy = (min_y + max_y) / 2.0
+        sx = max(0, int(round(cx - side / 2.0)))
+        sy = max(0, int(round(cy - side / 2.0)))
+        sw = min(side, w - sx)
+        sh = min(side, h - sy)
+        img = img.copy(QRect(sx, sy, sw, sh))
+
+    return QPixmap.fromImage(img)
+
+
 def generate_store_logos(icon_path: Path, assets_out_dir: Path) -> list[Path]:
-    """Generate crisp base and HiDPI/unplated PNG Store tile assets from RamRevive's .ico icon."""
+    """Generate crisp base and HiDPI/unplated PNG Store tile assets at full visual size."""
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+    from PySide6.QtGui import QColor, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication
 
     assets_out_dir.mkdir(parents=True, exist_ok=True)
@@ -98,32 +142,33 @@ def generate_store_logos(icon_path: Path, assets_out_dir: Path) -> list[Path]:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         QApplication([])
 
-    src_pix = QIcon(str(icon_path)).pixmap(512, 512) if icon_path.exists() else QPixmap()
-    if src_pix.isNull() and icon_path.exists():
-        src_pix = QPixmap(str(icon_path))
+    src_pix = _load_trimmed_icon_pixmap(icon_path)
 
-    specs: list[tuple[str, int, int, QColor]] = [
-        ("StoreLogo.png", 50, 50, QColor(0, 0, 0, 0)),
-        ("StoreLogo.scale-200.png", 100, 100, QColor(0, 0, 0, 0)),
-        ("Square44x44Logo.png", 44, 44, QColor(0, 0, 0, 0)),
-        ("Square44x44Logo.scale-200.png", 88, 88, QColor(0, 0, 0, 0)),
-        ("Square44x44Logo.targetsize-48_altform-unplated.png", 48, 48, QColor(0, 0, 0, 0)),
-        ("Square44x44Logo.targetsize-256_altform-unplated.png", 256, 256, QColor(0, 0, 0, 0)),
-        ("Square150x150Logo.png", 150, 150, QColor(0, 0, 0, 0)),
-        ("Square150x150Logo.scale-200.png", 300, 300, QColor(0, 0, 0, 0)),
-        ("Wide310x150Logo.png", 310, 150, QColor("#0A0C10")),
-        ("Wide310x150Logo.scale-200.png", 620, 300, QColor("#0A0C10")),
+    # (filename, width, height, background, pad_ratio)
+    specs: list[tuple[str, int, int, QColor, float]] = [
+        ("StoreLogo.png", 50, 50, QColor(0, 0, 0, 0), 0.0),
+        ("StoreLogo.scale-200.png", 100, 100, QColor(0, 0, 0, 0), 0.0),
+        ("Square44x44Logo.png", 44, 44, QColor(0, 0, 0, 0), 0.0),
+        ("Square44x44Logo.scale-200.png", 88, 88, QColor(0, 0, 0, 0), 0.0),
+        ("Square44x44Logo.targetsize-32_altform-unplated.png", 32, 32, QColor(0, 0, 0, 0), 0.0),
+        ("Square44x44Logo.targetsize-48_altform-unplated.png", 48, 48, QColor(0, 0, 0, 0), 0.0),
+        ("Square44x44Logo.targetsize-64_altform-unplated.png", 64, 64, QColor(0, 0, 0, 0), 0.0),
+        ("Square44x44Logo.targetsize-256_altform-unplated.png", 256, 256, QColor(0, 0, 0, 0), 0.0),
+        ("Square150x150Logo.png", 150, 150, QColor(0, 0, 0, 0), 0.02),
+        ("Square150x150Logo.scale-200.png", 300, 300, QColor(0, 0, 0, 0), 0.02),
+        ("Wide310x150Logo.png", 310, 150, QColor("#0A0C10"), 0.08),
+        ("Wide310x150Logo.scale-200.png", 620, 300, QColor("#0A0C10"), 0.08),
     ]
     written: list[Path] = []
-    for filename, w, h, bg in specs:
+    for filename, w, h, bg, pad_ratio in specs:
         canvas = QPixmap(w, h)
         canvas.fill(bg)
         if not src_pix.isNull():
             painter = QPainter(canvas)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            pad = max(2, int(min(w, h) * 0.10))
-            box = min(w, h) - pad * 2
+            pad = int(round(min(w, h) * pad_ratio))
+            box = max(1, min(w, h) - pad * 2)
             scaled = src_pix.scaled(
                 box,
                 box,
@@ -358,9 +403,7 @@ def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         QApplication([])
 
-    src_pix = QPixmap(str(icon_path)) if icon_path.exists() else QPixmap()
-    if src_pix.isNull() and icon_path.exists():
-        src_pix = QIcon(str(icon_path)).pixmap(512, 512)
+    src_pix = _load_trimmed_icon_pixmap(icon_path)
 
     canvas = QPixmap(300, 300)
     canvas.fill(QColor(0, 0, 0, 0))
@@ -369,7 +412,7 @@ def export_store_listing_logos(icon_path: Path, out_dir: Path | None = None) -> 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         scaled = src_pix.scaled(
-            264, 264, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            300, 300, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
         )
         painter.drawPixmap((300 - scaled.width()) // 2, (300 - scaled.height()) // 2, scaled)
         painter.end()
